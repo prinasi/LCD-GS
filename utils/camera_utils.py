@@ -9,59 +9,46 @@
 # For inquiries contact  george.drettakis@inria.fr
 #
 
-from scene.cameras import Camera, Camera_syn
+import torch
+import torch.nn.functional as F
+from scene.cameras import Camera
 import numpy as np
-from utils.general_utils import PILtoTorch
 from utils.graphics_utils import fov2focal
 
 
-def loadCam_syn(args, id, cam_info, resolution_scale):
-    '''
-    return Camera class
-    '''
-    orig_w, orig_h = cam_info.image.size
+tonemap = lambda x : torch.log1p(x * 5000.0) / torch.log1p(torch.tensor(5000.0, device=x.device))
 
-    if args.resolution in [1, 2, 4, 8]:
+
+def loadCam(args, id, cam_info, resolution_scale):
+    orig_w, orig_h = cam_info.image.shape[:2]
+
+    if resolution_scale != 1.0:
         resolution = round(orig_w/(resolution_scale * args.resolution)), round(orig_h/(resolution_scale * args.resolution))
-    else:  # should be a type that converts to float
-        if args.resolution == -1:
-            if orig_w > 1600:
-                global WARNED
-                if not WARNED:
-                    print("[ INFO ] Encountered quite large input images (>1.6K pixels width), rescaling to 1.6K.\n "
-                        "If this is not desired, please explicitly specify '--resolution/-r' as 1")
-                    WARNED = True
-                global_down = orig_w / 1600
-            else:
-                global_down = 1
-        else:
-            global_down = orig_w / args.resolution
+        resized_image_hdr = F.interpolate(
+            torch.tensor(cam_info.image).permute(2, 0, 1), size=resolution, mode="bilinear", align_corners=False
+        )
+    else:
+        resized_image_hdr = torch.tensor(cam_info.image).permute(2, 0, 1)
 
-        scale = float(global_down) * float(resolution_scale)
-        resolution = (int(orig_w / scale), int(orig_h / scale))
-
-    resized_image_rgb = PILtoTorch(cam_info.image, resolution)
-    resized_image_rgb_hdr = PILtoTorch(cam_info.image_hdr, resolution)
-
-    gt_image = resized_image_rgb[:3, ...]
-    gt_image_hdr = resized_image_rgb_hdr[:3, ...]
+    gt_image_hdr = resized_image_hdr[:3]
+    
+    gt_image_hdr = tonemap(gt_image_hdr / gt_image_hdr.max())
+    gt_image_hdr = torch.as_tensor((gt_image_hdr * 255.0).to(torch.uint8) / 255.0, dtype=torch.float32)
     loaded_mask = None
 
-    if resized_image_rgb.shape[1] == 4:
-        loaded_mask = resized_image_rgb[3:4, ...]
+    if resized_image_hdr.shape[1] == 4:
+        loaded_mask = resized_image_hdr[3:4, ...]
 
-    return Camera_syn(colmap_id=cam_info.uid, R=cam_info.R, T=cam_info.T, 
+    return Camera(colmap_id=cam_info.uid, R=cam_info.R, T=cam_info.T, 
                   FoVx=cam_info.FovX, FoVy=cam_info.FovY, 
-                  image=gt_image, gt_alpha_mask=loaded_mask,
-                  image_name=cam_info.image_name, image_hdr=gt_image_hdr, image_hdr_name=cam_info.image_hdr_name,
-                    exps = cam_info.exps, uid=id, data_device=args.data_device)
-
+                  gt_alpha_mask=loaded_mask, image=gt_image_hdr, image_name=cam_info.image_name,
+                  uid=id, data_device=args.data_device)
 
 
 def cameraList_from_camInfos(cam_infos, resolution_scale, args):
     camera_list = []
     for id, c in enumerate(cam_infos):
-        camera_list.append(loadCam_syn(args, id, c, resolution_scale))
+        camera_list.append(loadCam(args, id, c, resolution_scale))
 
     return camera_list
 

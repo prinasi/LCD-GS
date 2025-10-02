@@ -19,7 +19,7 @@ from lpipsPyTorch import lpips
 from scene import Scene, GaussianModel
 from utils.general_utils import safe_state, gen_log
 from tqdm import tqdm
-from utils.image_utils import psnr, time2file_name, rgb_to_luminance # , min_max_norm
+from utils.image_utils import psnr, time2file_name
 from argparse import ArgumentParser, Namespace
 from arguments import ModelParams, PipelineParams, OptimizationParams
 import datetime
@@ -38,7 +38,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
     exp_logger.info("Pipeline parameters: {}".format(vars(pipe)))
 
     gaussians = GaussianModel(dataset.sh_degree)
-    scene = Scene(dataset, gaussians, exp_logger, load_path = args.load_path)   
+    scene = Scene(dataset, gaussians, exp_logger, load_path=args.load_path)   
     gaussians.training_setup(opt)
     if checkpoint:
         (model_params, first_iter) = torch.load(checkpoint)
@@ -47,8 +47,8 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
     bg_color = [1, 1, 1] if dataset.white_background else [0, 0, 0]
     background = torch.tensor(bg_color, dtype=torch.float32, device="cuda")
 
-    iter_start = torch.cuda.Event(enable_timing = True)
-    iter_end = torch.cuda.Event(enable_timing = True)
+    iter_start = torch.cuda.Event(enable_timing=True)
+    iter_end = torch.cuda.Event(enable_timing=True)
 
     if args.test_only:
         with torch.no_grad():
@@ -85,26 +85,18 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
         image_hdr = tonemap(image_hdr)
 
         # Loss
-        gt_image_hdr = viewpoint_cam.hdr_image.cuda()
+        gt_image_hdr = viewpoint_cam.original_image.cuda()
 
-        Ll1_hdr = l1_loss(image_hdr, tonemap(gt_image_hdr))
-        loss_hdr = (1.0 - opt.lambda_dssim) * Ll1_hdr + opt.lambda_dssim * (1.0 - ssim(image_hdr, tonemap(gt_image_hdr)))
-        
-        image_hdr_lum = rgb_to_luminance(image_hdr_raw)
-        gt_image_hdr_lum = rgb_to_luminance(gt_image_hdr)
-        Ll1_lum = l1_loss(image_hdr_lum, gt_image_hdr_lum)
-        loss_lum = (1.0 - opt.lambda_dssim) * Ll1_lum + opt.lambda_dssim * (1.0 - ssim(image_hdr_lum, gt_image_hdr_lum))
-        
-        loss = loss_hdr + loss_lum
+        Ll1_hdr = l1_loss(image_hdr, gt_image_hdr)
+        loss = (1.0 - opt.lambda_dssim) * Ll1_hdr + opt.lambda_dssim * (1.0 - ssim(image_hdr, gt_image_hdr))
         loss.backward()
-
         iter_end.record()
 
         with torch.no_grad():
             # Progress bar
             ema_loss_for_log = 0.4 * loss.item() + 0.6 * ema_loss_for_log
             if iteration % 10 == 0:
-                progress_bar.set_postfix({"Loss": f"{ema_loss_for_log:.{7}f}"})
+                progress_bar.set_postfix({"Loss": f"{ema_loss_for_log:.{7}f}", "Points": str(gaussians.get_xyz.shape[0])})
                 progress_bar.update(10)
             if iteration == opt.iterations:
                 progress_bar.close()
@@ -179,21 +171,18 @@ def testing_report(exp_logger, iteration, scene: Scene, renderFunc, renderArgs, 
                 image_hdr = torch.clamp(image_hdr_raw / torch.max(image_hdr_raw), 0.0, 1.0)
                 image_hdr = tonemap(image_hdr)
 
-                gt_image_hdr = torch.clamp(viewpoint.hdr_image.to("cuda"), 0.0, 1.0)
+                gt_image_hdr = viewpoint.original_image.to("cuda")
+                # gt_image_hdr = torch.clamp(
+                #     gt_image_hdr / gt_image_hdr.max(), 0.0, 1.0
+                # )
 
-                psnr_test_hdr += psnr(image_hdr, tonemap(gt_image_hdr)).mean().double()
-                ssim_test_hdr += ssim(image_hdr, tonemap(gt_image_hdr)).mean().double()
-                lpips_test_hdr += lpips(image_hdr, tonemap(gt_image_hdr), net_type='alex').mean().double()
+                psnr_test_hdr += psnr(image_hdr, gt_image_hdr).mean().double()
+                ssim_test_hdr += ssim(image_hdr, gt_image_hdr).mean().double()
+                lpips_test_hdr += lpips(image_hdr, gt_image_hdr, net_type='alex').mean().double()
 
                 align_debug_path = os.path.join(log_path, 'test_set_vis', str(iteration))
-                align_debug_path_hdr = os.path.join(align_debug_path, 'hdr')
-
                 os.makedirs(align_debug_path,exist_ok=True)
-                os.makedirs(align_debug_path_hdr,exist_ok=True)
-
-                # save_image(min_max_norm(image_hdr), os.path.join(align_debug_path_hdr, 'render_{}_hdr.png'.format(viewpoint.image_name)))
-                imageio.imwrite(os.path.join(align_debug_path_hdr, 'render_{}_hdr.exr'.format(viewpoint.image_name)), image_hdr_raw.permute(1, 2, 0).cpu().numpy())
-                # save_image(min_max_norm(gt_image_hdr), os.path.join(align_debug_path_hdr, 'gt_{}_hdr.png'.format(viewpoint.image_name)))
+                imageio.imwrite(os.path.join(align_debug_path, 'render_{}_hdr.exr'.format(viewpoint.image_name)), image_hdr_raw.permute(1, 2, 0).cpu().numpy())
         
             psnr_test_hdr /= len(config['cameras'])
             ssim_test_hdr /= len(config['cameras'])
@@ -250,8 +239,8 @@ if __name__ == "__main__":
     parser.add_argument('--config', type=str, default='config/lego.yaml', help='Path to the configuration file')
     parser.add_argument("--load_path", type=str, default="", help="link to the pretrained model file")
     parser.add_argument("--test_only", action='store_true', default=False) 
-    parser.add_argument("--test_iterations", nargs="+", type=int, default=[1000, 30_000])
-    parser.add_argument("--save_iterations", nargs="+", type=int, default=[1000, 30_000])
+    parser.add_argument("--test_iterations", nargs="+", type=int, default=[7000, 30_000])
+    parser.add_argument("--save_iterations", nargs="+", type=int, default=[7000, 30_000])
     parser.add_argument("--quiet", action="store_true")
     parser.add_argument("--checkpoint_iterations", nargs="+", type=int, default=[])
     parser.add_argument("--start_checkpoint", type=str, default = None)
@@ -262,7 +251,7 @@ if __name__ == "__main__":
     os.environ["CUDA_DEVICE_ORDER"] = 'PCI_BUS_ID'
     os.environ["CUDA_VISIBLE_DEVICES"] = args.gpu_id
 
-    print("Optimizing " + args.model_path)
+    print("Optimizing scene " + args.config.split("/")[-1].split(".")[0])
 
     # Initialize system state (RNG)
     safe_state(args.quiet)

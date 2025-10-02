@@ -57,21 +57,14 @@ class ModelParams(ParamGroup):
         self.dataset_type = "real_llff"
         self.factor =  4
         self.llffhold = 0
-        self.max_exp = 0.166667
-        self.min_exp = 0.166667
+
         self.fixed_value = 0.5
         self.use_viewdirs = True
         self.eval = False
         self.recenter = True
         self.bd_factor = 0.75
-        self.train_exps = [0.125, 2.0, 32.0]
-        self.test_exps = [0.5, 8.0]
-        self.spherify = False
-        self.path_zflat = False
-        self.exps_id = 0
-        self.syn = False
+
         self.render_video = True
-        self.video_render_exps = [0.05, 10]
         self.method = 'mlp'
         super().__init__(parser, "Loading Parameters", sentinel)
 
