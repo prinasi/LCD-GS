@@ -27,7 +27,7 @@ from pdb import set_trace as stx
 import copy
 from utils.video_utils import get_spiral_render_path
 
-tonemap = lambda x : np.log(x * 5000.0 + 1.0) / np.log(5000.0 + 1.0)
+# tonemap = lambda x : np.log(x * 5000.0 + 1.0) / np.log(5000.0 + 1.0)
 
 
 # 从命名元组的类中继承
@@ -468,7 +468,7 @@ def readColmapCameras_single_exps_syn(cam_extrinsics, cam_intrinsics, images_fol
             if image_hdr_np.shape[2] == 4:
                 image_hdr_np = image_hdr_np[:, :, :3]
             image_hdr_np /= np.max(image_hdr_np)
-            image_hdr_np = tonemap(image_hdr_np)
+            # image_hdr_np = tonemap(image_hdr_np)
             image_hdr = Image.fromarray((image_hdr_np * 255).astype(np.uint8))
 
             # stx()

@@ -105,22 +105,6 @@ class OptimizationParams(ParamGroup):
         self.densify_from_iter = 500
         self.densify_until_iter = 15_000
         self.densify_grad_threshold = 0.0002
-        # Tone Mapper R
-        self.tone_mapper_r_lr_init = 0.0005
-        self.tone_mapper_r_lr_final = 0.00005
-        self.tone_mapper_r_lr_delay_mult = 0.01
-        self.tone_mapper_r_lr_max_steps = 30_000
-        # Tone Mapper G
-        self.tone_mapper_g_lr_init = 0.0005
-        self.tone_mapper_g_lr_final = 0.00005
-        self.tone_mapper_g_lr_delay_mult = 0.01
-        self.tone_mapper_g_lr_max_steps = 30_000
-        # Tone Mapper B
-        self.tone_mapper_b_lr_init = 0.0005
-        self.tone_mapper_b_lr_final = 0.00005
-        self.tone_mapper_b_lr_delay_mult = 0.01
-        self.tone_mapper_b_lr_max_steps = 30_000
-
         self.exps_loss_weight = 0.05
         self.random_background = False
         super().__init__(parser, "Optimization Parameters")

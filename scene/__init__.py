@@ -12,14 +12,10 @@
 import os
 import random
 import json
-from utils.system_utils import searchForMaxIteration
 from scene.dataset_readers import sceneLoadTypeCallbacks, GenSpiralCameras
 from scene.gaussian_model import GaussianModel
 from arguments import ModelParams
 from utils.camera_utils import cameraList_from_camInfos, camera_to_JSON
-from pdb import set_trace as stx
-import numpy as np
-import math
 
 class Scene:
 
@@ -35,29 +31,11 @@ class Scene:
         self.train_cameras = {}
         self.test_cameras = {}
 
-
-        # 在此处通过 sceneLoadTypeCallbacks 函数来读取数据，sparse，blender 两个类
-        '''
-            此处是读数据的源头了,三种数据集类型:
-            (1) Colmap 类
-            (2) Blender 类
-            (3) hdr_real 类
-        '''
         print(args.source_path)
-        # stx()
         if os.path.exists(os.path.join(args.source_path, "sparse")):
-            # stx()
             scene_info = sceneLoadTypeCallbacks["Colmap"](args.source_path, args.images, args.eval, synthetic=args.syn)
-        elif os.path.exists(os.path.join(args.source_path, "transforms_train.json")):
-            print("Found transforms_train.json file, assuming Blender data set!")
-            scene_info = sceneLoadTypeCallbacks["Blender"](args.source_path, args.white_background, args.eval)
-        elif os.path.exists(os.path.join(args.source_path, "poses_bounds_exps.npy")):
-            print("Found poses_bounds_exps.npy file, assuming HDR real data set!")
-            scene_info = sceneLoadTypeCallbacks["hdr_real"](args.source_path, args.eval, exp_logger, args.llffhold, args.factor, args.recenter, args.bd_factor, args.spherify, args.path_zflat, args.max_exp, args.min_exp)
-            # llffhold = 0, factor=8, recenter=True, bd_factor=.75, spherify=False, path_zflat=False, max_exp=1, min_exp=1
         else:
             assert False, "Could not recognize scene type!"
-        # stx()
 
         if not self.loaded_iter:
             # scene_info 是上边这一部分 load 出来的这些数据
@@ -103,7 +81,6 @@ class Scene:
         # 从指定 iteration 中加载或者从从 camera 数据中加载
         if load_path != "":
             self.gaussians.load_ply(os.path.join(load_path,"point_cloud.ply"))
-            self.gaussians.load_tonemapper(os.path.join(load_path,"tone_mapper.pth"))
             print("Loading trained model at {}".format(load_path))
         else:
             self.gaussians.create_from_pcd(scene_info.point_cloud, self.cameras_extent)
@@ -111,7 +88,6 @@ class Scene:
     def save(self, iteration):
         point_cloud_path = os.path.join(self.model_path, "point_cloud/iteration_{}".format(iteration))
         self.gaussians.save_ply(os.path.join(point_cloud_path, "point_cloud.ply"))
-        self.gaussians.save_tone_mapper(os.path.join(point_cloud_path, "tone_mapper.pth"))
 
     # 从 train 或 test 里面取数据的函数
     def getTrainCameras(self, scale=1.0):

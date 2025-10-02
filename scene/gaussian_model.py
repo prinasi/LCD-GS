@@ -122,12 +122,6 @@ class GaussianModel:
         if self.active_sh_degree < self.max_sh_degree:
             self.active_sh_degree += 1
 
-    def init_tone_mapper(self,W = 256):
-        self.tone_mapper_r = nn.ModuleList([nn.Linear(1, W//2), nn.ReLU(), nn.Linear(W//2, 1), nn.Sigmoid()])
-        self.tone_mapper_g = nn.ModuleList([nn.Linear(1, W//2), nn.ReLU(), nn.Linear(W//2, 1), nn.Sigmoid()])
-        self.tone_mapper_b = nn.ModuleList([nn.Linear(1, W//2), nn.ReLU(), nn.Linear(W//2, 1), nn.Sigmoid()])
-
-
     def create_from_pcd(self, pcd : BasicPointCloud, spatial_lr_scale : float, W = 256):
         self.spatial_lr_scale = spatial_lr_scale
         fused_point_cloud = torch.tensor(np.asarray(pcd.points)).float().cuda()
@@ -152,24 +146,11 @@ class GaussianModel:
         self._rotation = nn.Parameter(rots.requires_grad_(True))
         self._opacity = nn.Parameter(opacities.requires_grad_(True))
         self.max_radii2D = torch.zeros((self.get_xyz.shape[0]), device="cuda")
-        self.tone_mapper_width = W
-
-        # three-channel MLPs for postprocessing - tone-mapper
-        self.init_tone_mapper(W = self.tone_mapper_width)
-        # self.tone_mapper_r = nn.ModuleList([nn.Linear(1, W//2), nn.ReLU(), nn.Linear(W//2, 1), nn.Sigmoid()])
-        # self.tone_mapper_g = nn.ModuleList([nn.Linear(1, W//2), nn.ReLU(), nn.Linear(W//2, 1), nn.Sigmoid()])
-        # self.tone_mapper_b = nn.ModuleList([nn.Linear(1, W//2), nn.ReLU(), nn.Linear(W//2, 1), nn.Sigmoid()])
 
     def training_setup(self, training_args):
         self.percent_dense = training_args.percent_dense
         self.xyz_gradient_accum = torch.zeros((self.get_xyz.shape[0], 1), device="cuda")
         self.denom = torch.zeros((self.get_xyz.shape[0], 1), device="cuda")
-        self.tone_mapper_r.train()
-        self.tone_mapper_r.cuda()
-        self.tone_mapper_g.train()
-        self.tone_mapper_g.cuda()
-        self.tone_mapper_b.train()
-        self.tone_mapper_b.cuda()
 
         l = [
             {'params': [self._xyz], 'lr': training_args.position_lr_init * self.spatial_lr_scale, "name": "xyz"},
@@ -178,9 +159,6 @@ class GaussianModel:
             {'params': [self._opacity], 'lr': training_args.opacity_lr, "name": "opacity"},
             {'params': [self._scaling], 'lr': training_args.scaling_lr, "name": "scaling"},
             {'params': [self._rotation], 'lr': training_args.rotation_lr, "name": "rotation"},
-            {'params': [param for param in self.tone_mapper_r.parameters()], 'lr': training_args.tone_mapper_r_lr_init, "name": "tone_mapper_r"},
-            {'params': [param for param in self.tone_mapper_g.parameters()], 'lr': training_args.tone_mapper_g_lr_init, "name": "tone_mapper_g"},
-            {'params': [param for param in self.tone_mapper_b.parameters()], 'lr': training_args.tone_mapper_b_lr_init, "name": "tone_mapper_b"},
         ]
 
         self.optimizer = torch.optim.Adam(l, lr=0.0, eps=1e-15)
@@ -189,21 +167,6 @@ class GaussianModel:
                                                     lr_delay_mult=training_args.position_lr_delay_mult,
                                                     max_steps=training_args.position_lr_max_steps)
         
-        self.tone_mapper_r_scheduler_args = get_expon_lr_func(lr_init=training_args.tone_mapper_r_lr_init,
-                                                    lr_final=training_args.tone_mapper_r_lr_final,
-                                                    lr_delay_mult=training_args.tone_mapper_r_lr_delay_mult,
-                                                    max_steps=training_args.tone_mapper_r_lr_max_steps)
-        
-        self.tone_mapper_g_scheduler_args = get_expon_lr_func(lr_init=training_args.tone_mapper_g_lr_init,
-                                                    lr_final=training_args.tone_mapper_g_lr_final,
-                                                    lr_delay_mult=training_args.tone_mapper_g_lr_delay_mult,
-                                                    max_steps=training_args.tone_mapper_g_lr_max_steps)
-        
-        self.tone_mapper_b_scheduler_args = get_expon_lr_func(lr_init=training_args.tone_mapper_b_lr_init,
-                                                    lr_final=training_args.tone_mapper_b_lr_final,
-                                                    lr_delay_mult=training_args.tone_mapper_b_lr_delay_mult,
-                                                    max_steps=training_args.tone_mapper_b_lr_max_steps)
-
     def update_learning_rate(self, iteration):
         ''' Learning rate scheduling per step '''
         for param_group in self.optimizer.param_groups:
@@ -244,28 +207,6 @@ class GaussianModel:
         elements[:] = list(map(tuple, attributes))
         el = PlyElement.describe(elements, 'vertex')
         PlyData([el]).write(path)
-
-
-    def save_tone_mapper(self,path):
-        # three-channel MLPs for postprocessing - tone-mapper
-        r_copied = copy.deepcopy(self.tone_mapper_r)
-        g_copied = copy.deepcopy(self.tone_mapper_g)
-        b_copied = copy.deepcopy(self.tone_mapper_b)
-        tone_mapper = {
-            "tone_mapper_width": self.tone_mapper_width,
-            "r_weights": r_copied.cpu().state_dict(),
-            "g_weights": g_copied.cpu().state_dict(),
-            "b_weights": b_copied.cpu().state_dict(),
-        }
-        torch.save(tone_mapper,path)
-
-    def load_tonemapper(self,path):
-        tone_mapper = torch.load(path)
-        self.init_tone_mapper(W = tone_mapper['tone_mapper_width'])
-        self.tone_mapper_r.load_state_dict(tone_mapper['r_weights'])#.to("cuda")
-        self.tone_mapper_g.load_state_dict(tone_mapper['g_weights'])
-        self.tone_mapper_b.load_state_dict(tone_mapper['b_weights'])
-        self.tone_mapper_width = tone_mapper['tone_mapper_width']
 
     def reset_opacity(self):
         opacities_new = inverse_sigmoid(torch.min(self.get_opacity, torch.ones_like(self.get_opacity)*0.01))
@@ -319,36 +260,34 @@ class GaussianModel:
     def replace_tensor_to_optimizer(self, tensor, name):
         optimizable_tensors = {}
         for group in self.optimizer.param_groups:
-            if group["name"] not in ["tone_mapper_r", "tone_mapper_g", "tone_mapper_b"]:
-                if group["name"] == name:
-                    stored_state = self.optimizer.state.get(group['params'][0], None)
-                    stored_state["exp_avg"] = torch.zeros_like(tensor)
-                    stored_state["exp_avg_sq"] = torch.zeros_like(tensor)
+            if group["name"] == name:
+                stored_state = self.optimizer.state.get(group['params'][0], None)
+                stored_state["exp_avg"] = torch.zeros_like(tensor)
+                stored_state["exp_avg_sq"] = torch.zeros_like(tensor)
 
-                    del self.optimizer.state[group['params'][0]]
-                    group["params"][0] = nn.Parameter(tensor.requires_grad_(True))
-                    self.optimizer.state[group['params'][0]] = stored_state
+                del self.optimizer.state[group['params'][0]]
+                group["params"][0] = nn.Parameter(tensor.requires_grad_(True))
+                self.optimizer.state[group['params'][0]] = stored_state
 
-                    optimizable_tensors[group["name"]] = group["params"][0]
+                optimizable_tensors[group["name"]] = group["params"][0]
         return optimizable_tensors
 
     def _prune_optimizer(self, mask):
         optimizable_tensors = {}
         for group in self.optimizer.param_groups:
             stored_state = self.optimizer.state.get(group['params'][0], None)
-            if group["name"] not in ["tone_mapper_r", "tone_mapper_g", "tone_mapper_b"]:
-                if stored_state is not None:
-                    stored_state["exp_avg"] = stored_state["exp_avg"][mask]
-                    stored_state["exp_avg_sq"] = stored_state["exp_avg_sq"][mask]
+            if stored_state is not None:
+                stored_state["exp_avg"] = stored_state["exp_avg"][mask]
+                stored_state["exp_avg_sq"] = stored_state["exp_avg_sq"][mask]
 
-                    del self.optimizer.state[group['params'][0]]
-                    group["params"][0] = nn.Parameter((group["params"][0][mask].requires_grad_(True)))
-                    self.optimizer.state[group['params'][0]] = stored_state
+                del self.optimizer.state[group['params'][0]]
+                group["params"][0] = nn.Parameter((group["params"][0][mask].requires_grad_(True)))
+                self.optimizer.state[group['params'][0]] = stored_state
 
-                    optimizable_tensors[group["name"]] = group["params"][0]
-                else:
-                    group["params"][0] = nn.Parameter(group["params"][0][mask].requires_grad_(True))
-                    optimizable_tensors[group["name"]] = group["params"][0]
+                optimizable_tensors[group["name"]] = group["params"][0]
+            else:
+                group["params"][0] = nn.Parameter(group["params"][0][mask].requires_grad_(True))
+                optimizable_tensors[group["name"]] = group["params"][0]
         return optimizable_tensors
 
     def prune_points(self, mask):
@@ -370,23 +309,22 @@ class GaussianModel:
     def cat_tensors_to_optimizer(self, tensors_dict):
         optimizable_tensors = {}
         for group in self.optimizer.param_groups:
-            if group["name"] not in ["tone_mapper_r", "tone_mapper_g", "tone_mapper_b"]:
-                assert len(group["params"]) == 1
-                extension_tensor = tensors_dict[group["name"]]
-                stored_state = self.optimizer.state.get(group['params'][0], None)
-                if stored_state is not None:
+            assert len(group["params"]) == 1
+            extension_tensor = tensors_dict[group["name"]]
+            stored_state = self.optimizer.state.get(group['params'][0], None)
+            if stored_state is not None:
 
-                    stored_state["exp_avg"] = torch.cat((stored_state["exp_avg"], torch.zeros_like(extension_tensor)), dim=0)
-                    stored_state["exp_avg_sq"] = torch.cat((stored_state["exp_avg_sq"], torch.zeros_like(extension_tensor)), dim=0)
+                stored_state["exp_avg"] = torch.cat((stored_state["exp_avg"], torch.zeros_like(extension_tensor)), dim=0)
+                stored_state["exp_avg_sq"] = torch.cat((stored_state["exp_avg_sq"], torch.zeros_like(extension_tensor)), dim=0)
 
-                    del self.optimizer.state[group['params'][0]]
-                    group["params"][0] = nn.Parameter(torch.cat((group["params"][0], extension_tensor), dim=0).requires_grad_(True))
-                    self.optimizer.state[group['params'][0]] = stored_state
+                del self.optimizer.state[group['params'][0]]
+                group["params"][0] = nn.Parameter(torch.cat((group["params"][0], extension_tensor), dim=0).requires_grad_(True))
+                self.optimizer.state[group['params'][0]] = stored_state
 
-                    optimizable_tensors[group["name"]] = group["params"][0]
-                else:
-                    group["params"][0] = nn.Parameter(torch.cat((group["params"][0], extension_tensor), dim=0).requires_grad_(True))
-                    optimizable_tensors[group["name"]] = group["params"][0]
+                optimizable_tensors[group["name"]] = group["params"][0]
+            else:
+                group["params"][0] = nn.Parameter(torch.cat((group["params"][0], extension_tensor), dim=0).requires_grad_(True))
+                optimizable_tensors[group["name"]] = group["params"][0]
 
         return optimizable_tensors
 
