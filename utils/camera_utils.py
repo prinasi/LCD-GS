@@ -16,14 +16,11 @@ import numpy as np
 from utils.graphics_utils import fov2focal
 
 
-tonemap = lambda x : torch.log1p(x * 5000.0) / torch.log1p(torch.tensor(5000.0, device=x.device))
-
-
-def loadCam(args, id, cam_info, resolution_scale):
+def loadCam(args, id, cam_info):
     orig_w, orig_h = cam_info.image.shape[:2]
 
-    if resolution_scale != 1.0:
-        resolution = round(orig_w/(resolution_scale * args.resolution)), round(orig_h/(resolution_scale * args.resolution))
+    if args.resolution != 1.0:
+        resolution = round(orig_w/args.resolution), round(orig_h/args.resolution)
         resized_image_hdr = F.interpolate(
             torch.tensor(cam_info.image).permute(2, 0, 1), size=resolution, mode="bilinear", align_corners=False
         )
@@ -31,9 +28,7 @@ def loadCam(args, id, cam_info, resolution_scale):
         resized_image_hdr = torch.tensor(cam_info.image).permute(2, 0, 1)
 
     gt_image_hdr = resized_image_hdr[:3]
-    
-    gt_image_hdr = tonemap(gt_image_hdr / gt_image_hdr.max())
-    gt_image_hdr = torch.as_tensor((gt_image_hdr * 255.0).to(torch.uint8) / 255.0, dtype=torch.float32)
+    gt_image_hdr = gt_image_hdr / args.max_radiance
     loaded_mask = None
 
     if resized_image_hdr.shape[1] == 4:
@@ -45,10 +40,10 @@ def loadCam(args, id, cam_info, resolution_scale):
                   uid=id, data_device=args.data_device)
 
 
-def cameraList_from_camInfos(cam_infos, resolution_scale, args):
+def cameraList_from_camInfos(cam_infos, args):
     camera_list = []
     for id, c in enumerate(cam_infos):
-        camera_list.append(loadCam(args, id, c, resolution_scale))
+        camera_list.append(loadCam(args, id, c))
 
     return camera_list
 

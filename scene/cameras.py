@@ -18,17 +18,17 @@ from utils.graphics_utils import getWorld2View2, getProjectionMatrix
 class Camera(nn.Module):
     def __init__(self, colmap_id, R, T, FoVx, FoVy, image, gt_alpha_mask,
                  image_name, uid,
-                 trans=np.array([0.0, 0.0, 0.0]), scale=1.0, data_device = "cuda"
+                 trans=np.array([0.0, 0.0, 0.0]), scale=1.0, data_device="cuda"
                  ):
         super(Camera, self).__init__()
 
-        self.uid = uid                          #相机的唯一标识符
-        self.colmap_id = colmap_id              #相机的唯一标识符
-        self.R = R                              #相机的旋转矩阵
-        self.T = T                              #相机的平移向量
-        self.FoVx = FoVx                        #相机的水平视场角
-        self.FoVy = FoVy                        #相机的垂直视场角
-        self.image_name = image_name            #ldr图像的名称
+        self.uid = uid            
+        self.colmap_id = colmap_id              
+        self.R = R                              
+        self.T = T                              
+        self.FoVx = FoVx                        
+        self.FoVy = FoVy                        
+        self.image_name = image_name            
 
         try:
             self.data_device = torch.device(data_device)
@@ -43,28 +43,16 @@ class Camera(nn.Module):
 
         if gt_alpha_mask is not None:
             self.original_image *= gt_alpha_mask.to(self.data_device)
-        else:
-            self.original_image *= torch.ones((1, self.image_height, self.image_width), device=self.data_device)
 
-        # znear 近裁剪面距离，zfar 远裁剪面距离
         self.zfar = 100.0
         self.znear = 0.01
 
-        # 相机的平移向量和缩放比例
         self.trans = trans
         self.scale = scale
 
-        # world to camera，创建变换矩阵
         self.world_view_transform = torch.tensor(getWorld2View2(R, T, trans, scale)).transpose(0, 1).cuda()
-
-        # 投影矩阵的作用是将世界坐标系转换为图像坐标系
-        # 相机坐标系转图像坐标系
         self.projection_matrix = getProjectionMatrix(znear=self.znear, zfar=self.zfar, fovX=self.FoVx, fovY=self.FoVy).transpose(0,1).cuda()
-
-        # 上述两个矩阵相乘，world to image
         self.full_proj_transform = (self.world_view_transform.unsqueeze(0).bmm(self.projection_matrix.unsqueeze(0))).squeeze(0)
-
-        # 计算camera中心的世界坐标
         self.camera_center = self.world_view_transform.inverse()[3, :3]
 
 

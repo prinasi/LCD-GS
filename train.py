@@ -25,12 +25,14 @@ from arguments import ModelParams, PipelineParams, OptimizationParams
 import datetime
 import yaml
 import time
-import imageio
-
-tonemap = lambda x : torch.log(x * 5000 + 1 ) / torch.log(torch.tensor(5000.0 + 1.0))
+import pyexr
 
 
-# 训练函数,输入的第一个参数就包含 dataset 
+def tonemap(x: torch.Tensor, mu: float = 5000.0) -> torch.Tensor:
+    assert torch.all(x >= 0), "Input to tonemap must be non-negative"
+    return torch.log1p(x * mu) / torch.log1p(torch.tensor(mu, device=x.device))
+
+
 def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoint_iterations, checkpoint, debug_from):
     first_iter = 0
     exp_logger, log_path = prepare_output_and_logger(dataset)
@@ -53,8 +55,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
     if args.test_only:
         with torch.no_grad():
             exp_logger.info("\n[TESTING ONLY]")
-            video_inference(0, scene, render, (pipe, background))
-            testing_report(exp_logger, [0], scene, render, (pipe, background), log_path)
+            testing_report(exp_logger, [0], scene, render, (pipe, background), log_path, args=dataset)
             exit()
     viewpoint_stack = None
     ema_loss_for_log = 0.0
@@ -77,15 +78,14 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
             pipe.debug = True
 
         bg = torch.rand(3, device="cuda") if opt.random_background else background
-        render_pkg_hdr = render(viewpoint_cam, gaussians, pipe, bg, iteration = iteration)
+        render_pkg = render(viewpoint_cam, gaussians, pipe, bg, iteration=iteration)
 
-        image_hdr_raw = render_pkg_hdr["render"]
-        viewspace_point_tensor, visibility_filter, radii = render_pkg_hdr["viewspace_points"], render_pkg_hdr["visibility_filter"], render_pkg_hdr["radii"]
-        image_hdr = torch.clamp(image_hdr_raw / torch.max(image_hdr_raw), 0.0, 1.0)
+        image_hdr = render_pkg["render"]
+        viewspace_point_tensor, visibility_filter, radii = render_pkg["viewspace_points"], render_pkg["visibility_filter"], render_pkg["radii"]
         image_hdr = tonemap(image_hdr)
 
         # Loss
-        gt_image_hdr = viewpoint_cam.original_image.cuda()
+        gt_image_hdr = tonemap(viewpoint_cam.original_image.cuda())
 
         Ll1_hdr = l1_loss(image_hdr, gt_image_hdr)
         loss = (1.0 - opt.lambda_dssim) * Ll1_hdr + opt.lambda_dssim * (1.0 - ssim(image_hdr, gt_image_hdr))
@@ -102,9 +102,8 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
                 progress_bar.close()
 
             # Log and save
-            if (iteration in testing_iterations):
-                video_inference(iteration, scene, render, (pipe, background))
-            training_report(exp_logger, iteration, Ll1_hdr, loss, iter_start.elapsed_time(iter_end), testing_iterations, scene, render, (pipe, background), log_path)
+            training_report(exp_logger, iteration, Ll1_hdr, loss, iter_start.elapsed_time(iter_end), 
+                            testing_iterations, scene, render, (pipe, background), log_path, args=dataset)
             if (iteration in saving_iterations):
                 exp_logger.info("\n[ITER {}] Saving Gaussians".format(iteration))
                 scene.save(iteration)
@@ -150,31 +149,22 @@ def prepare_output_and_logger(args):
     return exp_logger, log_path
 
 
-def testing_report(exp_logger, iteration, scene: Scene, renderFunc, renderArgs, log_path):
+def testing_report(exp_logger, iteration: int, scene: Scene, renderFunc, renderArgs, log_path: str, args):
     validation_configs = ({'name': 'test', 'cameras': scene.getTestCameras()},)
     for config in validation_configs:
         if config['cameras'] and len(config['cameras']) > 0:
-            # hdr
             psnr_test_hdr = 0.0
             ssim_test_hdr = 0.0
             lpips_test_hdr = 0.0
-
-            # 记录测试的时间
             time_cost = 0.0
 
             for viewpoint in tqdm(config['cameras']):
                 time_start = time.time()
-                image_hdr_raw = renderFunc(viewpoint, scene.gaussians, *renderArgs, iteration = iteration)["render"]
+                image_hdr = renderFunc(viewpoint, scene.gaussians, *renderArgs, iteration=iteration)["render"]
                 time_end = time.time()
                 time_cost += time_end - time_start
-
-                image_hdr = torch.clamp(image_hdr_raw / torch.max(image_hdr_raw), 0.0, 1.0)
-                image_hdr = tonemap(image_hdr)
-
+                
                 gt_image_hdr = viewpoint.original_image.to("cuda")
-                # gt_image_hdr = torch.clamp(
-                #     gt_image_hdr / gt_image_hdr.max(), 0.0, 1.0
-                # )
 
                 psnr_test_hdr += psnr(image_hdr, gt_image_hdr).mean().double()
                 ssim_test_hdr += ssim(image_hdr, gt_image_hdr).mean().double()
@@ -182,7 +172,7 @@ def testing_report(exp_logger, iteration, scene: Scene, renderFunc, renderArgs, 
 
                 align_debug_path = os.path.join(log_path, 'test_set_vis', str(iteration))
                 os.makedirs(align_debug_path,exist_ok=True)
-                imageio.imwrite(os.path.join(align_debug_path, 'render_{}_hdr.exr'.format(viewpoint.image_name)), image_hdr_raw.permute(1, 2, 0).cpu().numpy())
+                pyexr.write(os.path.join(align_debug_path, 'render_{}_hdr.exr'.format(viewpoint.image_name)), image_hdr.permute(1, 2, 0).cpu().numpy() * args.max_radiance)
         
             psnr_test_hdr /= len(config['cameras'])
             ssim_test_hdr /= len(config['cameras'])
@@ -192,38 +182,15 @@ def testing_report(exp_logger, iteration, scene: Scene, renderFunc, renderArgs, 
             exp_logger.info("[ITER {}] Time cost: {} s, Test speed: {} fps".format(iteration, time_cost, len(config['cameras']) / time_cost))
 
 
-def training_report(exp_logger, iteration, Ll1_hdr, loss, elapsed, testing_iterations, scene : Scene, renderFunc, renderArgs, log_path):
+def training_report(exp_logger, iteration, Ll1_hdr, loss, elapsed, testing_iterations, scene: Scene, renderFunc, renderArgs, log_path, args):
     if exp_logger and (iteration == 0 or (iteration) % 100 == 0):
         exp_logger.info(f"Iter:{iteration}, HDR L1 loss={Ll1_hdr.item():.4g}, Total loss={loss.item():.4g}, Time:{int(elapsed)}")
 
     # Report test and samples of training set
     if iteration in testing_iterations:
         torch.cuda.empty_cache()
-        testing_report(exp_logger, iteration, scene, renderFunc, renderArgs, log_path)
+        testing_report(exp_logger, iteration, scene, renderFunc, renderArgs, log_path, args=args)
         torch.cuda.empty_cache()
-
-
-def video_inference(iteration, scene: Scene, renderFunc, renderArgs):
-    save_folder = os.path.join(scene.model_path,"videos")
-    if not os.path.exists(save_folder):
-        os.makedirs(save_folder)  # makedirs 
-        print('videos is in :', save_folder)
-    torch.cuda.empty_cache()
-    config = ({'name': 'test', 'cameras': scene.getSpiralCameras()})
-    if config['cameras'] and len(config['cameras']) > 0:
-        img_frames = []
-        print("Generating Video using", len(config['cameras']), "different view points")
-        for viewpoint in config['cameras']:
-            render_out = renderFunc(viewpoint, scene.gaussians, iteration=iteration, *renderArgs)
-            rgb = render_out["render"]
-            image = tonemap(torch.clamp(rgb / rgb.max(), 0.0, 1.0))
-            image = image.detach().cpu().permute(1, 2, 0).numpy()
-            image = (image * 255).round().astype('uint8')
-            img_frames.append(image)    
-        # Img to Numpy
-        imageio.mimwrite(os.path.join(save_folder, "video_rgb_{}.mp4".format(iteration)), img_frames, fps=30, quality=8)
-        print("\n[ITER {}] Video Save Done!".format(iteration))
-    torch.cuda.empty_cache()
 
 
 if __name__ == "__main__":
@@ -239,8 +206,8 @@ if __name__ == "__main__":
     parser.add_argument('--config', type=str, default='config/lego.yaml', help='Path to the configuration file')
     parser.add_argument("--load_path", type=str, default="", help="link to the pretrained model file")
     parser.add_argument("--test_only", action='store_true', default=False) 
-    parser.add_argument("--test_iterations", nargs="+", type=int, default=[7000, 30_000])
-    parser.add_argument("--save_iterations", nargs="+", type=int, default=[7000, 30_000])
+    parser.add_argument("--test_iterations", nargs="+", type=int, default=[7_000, 30_000])
+    parser.add_argument("--save_iterations", nargs="+", type=int, default=[7_000, 30_000])
     parser.add_argument("--quiet", action="store_true")
     parser.add_argument("--checkpoint_iterations", nargs="+", type=int, default=[])
     parser.add_argument("--start_checkpoint", type=str, default = None)

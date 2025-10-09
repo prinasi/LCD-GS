@@ -13,19 +13,26 @@ import torch
 import torch.nn.functional as F
 from torch.autograd import Variable
 from math import exp
-from pdb import set_trace as stx
 
-img2mse = lambda x, y, z : torch.mean((x - y) ** 2 * z)
 
-def l1_loss(network_output, gt):
-    return torch.abs((network_output - gt)).mean()
+def tonemap(x: torch.Tensor, mu: float = 5000.0) -> torch.Tensor:
+    return torch.log(x * mu + 1) / torch.log(torch.tensor(mu + 1e-3, device=x.device))
+    
+
+def l1_loss(network_output, gt, weighted_loss: bool = False):
+    if not weighted_loss:
+        return torch.abs((network_output - gt)).mean()
+    return (torch.abs((network_output - gt)) / torch.sqrt(gt + 1.e-3)).mean()
+
 
 def l2_loss(network_output, gt):
     return ((network_output - gt) ** 2).mean()
 
+
 def gaussian(window_size, sigma):
     gauss = torch.Tensor([exp(-(x - window_size // 2) ** 2 / float(2 * sigma ** 2)) for x in range(window_size)])
     return gauss / gauss.sum()
+
 
 def create_window(window_size, channel):
     _1D_window = gaussian(window_size, 1.5).unsqueeze(1)
@@ -66,48 +73,6 @@ def _ssim(img1, img2, window, window_size, channel, size_average=True):
         return ssim_map.mean(1).mean(1).mean(1)
 
 
-# unit exposure loss
-def point_constraint(model, gt, iteration):
-
-    # if iteration == 600:
-    #     stx()
-    
-    # ln_x = torch.zeros([3,1]).cuda()
-
-    ln_x = -4.0 * torch.ones([3,1]).cuda()
-
-    r_h = ln_x
-    g_h = ln_x
-    b_h = ln_x
-
-    for i in range(len(model.tone_mapper_r)):
-        if i == 0:
-            r_l = model.tone_mapper_r[i](r_h)
-        else:
-            r_l = model.tone_mapper_r[i](r_l)
-
-    for i in range(len(model.tone_mapper_g)):
-        if i == 0:
-            g_l = model.tone_mapper_g[i](g_h)
-        else:
-            g_l = model.tone_mapper_g[i](g_l)
-    
-    # stx()
-    for i in range(len(model.tone_mapper_b)):
-        if i == 0:
-            b_l = model.tone_mapper_b[i](b_h) # model.tone_mapper_b[0](b_h)
-        else:
-            b_l = model.tone_mapper_b[i](b_l)
-
-    # stx()
-
-    rgb_l = torch.cat([r_l, g_l, b_l], -1)
-    
-    # stx()
-    return img2mse(rgb_l, gt, 1)
-
-
-
 def total_variation_loss(img):
     """
     计算图像的 Total Variation Loss。
@@ -128,3 +93,8 @@ def total_variation_loss(img):
     
     return tv_loss
 
+
+def gs_loss(pred: torch.Tensor, gt: torch.Tensor, weight: float) -> torch.Tensor:
+    # pred = tonemap(pred / gt.max())
+    # gt = tonemap(gt / gt.max())
+    return (1 - weight) * l1_loss(pred, gt, True) + weight * (1 - ssim(pred, gt))

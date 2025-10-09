@@ -13,11 +13,13 @@ from argparse import ArgumentParser, Namespace
 import sys
 import os
 
+
 class GroupParams:
     pass
 
+
 class ParamGroup:
-    def __init__(self, parser: ArgumentParser, name : str, fill_none = False):
+    def __init__(self, parser: ArgumentParser, name: str, fill_none: bool = False):
         group = parser.add_argument_group(name)
         for key, value in vars(self).items():
             shorthand = False
@@ -44,28 +46,24 @@ class ParamGroup:
                 setattr(group, arg[0], arg[1])
         return group
 
+
 class ModelParams(ParamGroup): 
-    def __init__(self, parser, sentinel=False):
+    def __init__(self, parser, sentinel: bool = False):
         self.sh_degree = 3
         self.scene = ""
         self._source_path = ""
         self._model_path = ""
-        self._images = "images"
-        self._resolution = -1
+        self._images = "exr"
+        self._resolution = 1.0
         self._white_background = False
         self.data_device = "cuda"
         self.dataset_type = "real_llff"
-        self.factor =  4
-        self.llffhold = 0
-
-        self.fixed_value = 0.5
-        self.use_viewdirs = True
+        self.llffhold = 5
         self.eval = False
-        self.recenter = True
-        self.bd_factor = 0.75
 
         self.render_video = True
-        self.method = 'mlp'
+        self.method = 'lrgb'
+        self.max_radiance = 1.0
         super().__init__(parser, "Loading Parameters", sentinel)
 
     def extract(self, args):
@@ -73,12 +71,14 @@ class ModelParams(ParamGroup):
         g.source_path = os.path.abspath(g.source_path)
         return g
 
+
 class PipelineParams(ParamGroup):
     def __init__(self, parser):
-        self.convert_SHs_python = False
+        self.convert_SHs_python = True
         self.compute_cov3D_python = False
         self.debug = False
         super().__init__(parser, "Pipeline Parameters")
+
 
 class OptimizationParams(ParamGroup):
     def __init__(self, parser):
@@ -98,9 +98,11 @@ class OptimizationParams(ParamGroup):
         self.densify_from_iter = 500
         self.densify_until_iter = 15_000
         self.densify_grad_threshold = 0.0002
-        self.exps_loss_weight = 0.05
         self.random_background = False
+        
+        self.luminance_lr = 0.05
         super().__init__(parser, "Optimization Parameters")
+
 
 def get_combined_args(parser : ArgumentParser):
     cmdlne_string = sys.argv[1:]
