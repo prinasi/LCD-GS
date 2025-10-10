@@ -161,20 +161,21 @@ def testing_report(exp_logger, iteration: int, scene: Scene, renderFunc, renderA
 
             for viewpoint in tqdm(config['cameras']):
                 time_start = time.time()
-                image_hdr = renderFunc(viewpoint, scene.gaussians, *renderArgs, iteration=iteration)["render"]
+                image_hdr_raw = renderFunc(viewpoint, scene.gaussians, *renderArgs, iteration=iteration)["render"]
                 time_end = time.time()
                 time_cost += time_end - time_start
                 
-                image_hdr = image_hdr * args.max_radiance
-                gt_image_hdr = viewpoint.original_image.to("cuda") * args.max_radiance
-
+                image_hdr = tonemap(image_hdr_raw / image_hdr_raw.max())
+                gt_image_hdr = viewpoint.original_image.to("cuda")
+                gt_image_hdr = tonemap(gt_image_hdr / gt_image_hdr.max())
+                
                 psnr_test_hdr += psnr(image_hdr, gt_image_hdr).mean().double()
                 ssim_test_hdr += ssim(image_hdr, gt_image_hdr).mean().double()
                 lpips_test_hdr += lpips(image_hdr, gt_image_hdr, net_type='alex').mean().double()
 
                 align_debug_path = os.path.join(log_path, 'test_set_vis', str(iteration))
                 os.makedirs(align_debug_path,exist_ok=True)
-                pyexr.write(os.path.join(align_debug_path, 'render_{}_hdr.exr'.format(viewpoint.image_name)), image_hdr.permute(1, 2, 0).cpu().numpy() * args.max_radiance)
+                pyexr.write(os.path.join(align_debug_path, 'render_{}_hdr.exr'.format(viewpoint.image_name)), image_hdr_raw.permute(1, 2, 0).cpu().numpy() * args.max_radiance)
         
             psnr_test_hdr /= len(config['cameras'])
             ssim_test_hdr /= len(config['cameras'])
