@@ -16,17 +16,19 @@ from math import exp
 
 
 def tonemap(x: torch.Tensor, mu: float = 5000.0) -> torch.Tensor:
-    return torch.log(x * mu + 1) / torch.log(torch.tensor(mu + 1e-3, device=x.device))
+    return torch.log(x * mu + 1) / torch.log(torch.tensor(mu + 1, device=x.device))
     
 
-def l1_loss(network_output, gt, weighted_loss: bool = False):
+def l1_loss(network_output: torch.Tensor, gt: torch.Tensor, weighted_loss: bool = False):
     if not weighted_loss:
         return torch.abs((network_output - gt)).mean()
-    return (torch.abs((network_output - gt)) / torch.sqrt(gt + 1.e-3)).mean()
+    return (torch.abs((network_output - gt)) / torch.sqrt(network_output.detach() + 1.)).mean()
 
 
-def l2_loss(network_output, gt):
-    return ((network_output - gt) ** 2).mean()
+def l2_loss(network_output: torch.Tensor, gt: torch.Tensor, weighted_loss: bool = False):
+    if not weighted_loss:
+        return ((network_output - gt) ** 2).mean()
+    return (((network_output - gt) ** 2) / torch.sqrt(network_output.detach() + 1.)).mean()
 
 
 def gaussian(window_size, sigma):

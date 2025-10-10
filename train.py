@@ -88,7 +88,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
         # Loss
         gt_image_hdr = tonemap(viewpoint_cam.original_image.cuda())
 
-        Ll1_hdr = l1_loss(image_hdr, gt_image_hdr) / (1.0 + image_hdr.detach())
+        Ll1_hdr = l1_loss(image_hdr, gt_image_hdr, weighted_loss=True)
         loss = (1.0 - opt.lambda_dssim) * Ll1_hdr + opt.lambda_dssim * (1.0 - ssim(image_hdr, gt_image_hdr))
         loss.backward()
         iter_end.record()
@@ -165,7 +165,8 @@ def testing_report(exp_logger, iteration: int, scene: Scene, renderFunc, renderA
                 time_end = time.time()
                 time_cost += time_end - time_start
                 
-                gt_image_hdr = viewpoint.original_image.to("cuda")
+                image_hdr = image_hdr * args.max_radiance
+                gt_image_hdr = viewpoint.original_image.to("cuda") * args.max_radiance
 
                 psnr_test_hdr += psnr(image_hdr, gt_image_hdr).mean().double()
                 ssim_test_hdr += ssim(image_hdr, gt_image_hdr).mean().double()
@@ -223,15 +224,13 @@ if __name__ == "__main__":
 
     # Initialize system state (RNG)
     safe_state(args.quiet)
-
-    # Start GUI server, configure and run training
     torch.autograd.set_detect_anomaly(args.detect_anomaly)
 
-    # 读取配置文件
+    # load config file
     with open(args.config, 'r') as f:
         config = yaml.safe_load(f)
 
-    # 使用配置文件中的参数来设置OptimizationParams对象的属性
+    # override hyper-parameters
     for key, value in config.items():
         setattr(args, key, value)
 
