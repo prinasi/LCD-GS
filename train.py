@@ -56,7 +56,8 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
         with torch.no_grad():
             exp_logger.info("\n[TESTING ONLY]")
             testing_report(exp_logger, [0], scene, render, (pipe, background), log_path, args=dataset)
-            exit()
+            return 
+
     viewpoint_stack = None
     ema_loss_for_log = 0.0
     progress_bar = tqdm(range(first_iter, opt.iterations), desc="Training progress")
@@ -87,7 +88,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
         # Loss
         gt_image_hdr = tonemap(viewpoint_cam.original_image.cuda())
 
-        Ll1_hdr = l1_loss(image_hdr, gt_image_hdr)
+        Ll1_hdr = l1_loss(image_hdr, gt_image_hdr) / (1.0 + image_hdr.detach())
         loss = (1.0 - opt.lambda_dssim) * Ll1_hdr + opt.lambda_dssim * (1.0 - ssim(image_hdr, gt_image_hdr))
         loss.backward()
         iter_end.record()
