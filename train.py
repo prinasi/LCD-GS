@@ -33,7 +33,7 @@ def tonemap(x: torch.Tensor, mu: float = 5000.0) -> torch.Tensor:
     return torch.log1p(x * mu) / torch.log1p(torch.tensor(mu, device=x.device))
 
 
-def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoint_iterations, checkpoint, debug_from):
+def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoint_iterations, checkpoint, debug_from: int):
     first_iter = 0
     exp_logger, log_path = prepare_output_and_logger(dataset)
     exp_logger.info("Training parameters: {}".format(vars(opt)))
