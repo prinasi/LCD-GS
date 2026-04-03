@@ -134,9 +134,10 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
 
 def prepare_output_and_logger(args):    
     if not args.model_path:
-        date_time = str(datetime.datetime.now())
-        date_time = time2file_name(date_time)
-        args.model_path = os.path.join("./output/", args.method, args.scene, date_time)
+        # date_time = str(datetime.datetime.now())
+        # date_time = time2file_name(date_time)
+        # args.model_path = os.path.join("./output/", args.method, args.scene, date_time)
+        args.model_path = os.path.join("./output/", args.method, args.scene)
         
     # Set up output folder
     print("Output folder: {}".format(args.model_path))
@@ -151,7 +152,8 @@ def prepare_output_and_logger(args):
 
 
 def testing_report(exp_logger, iteration: int, scene: Scene, renderFunc, renderArgs, log_path: str, args):
-    validation_configs = ({'name': 'test', 'cameras': scene.getTestCameras()},)
+    validation_configs = ({'name': 'test', 'cameras': scene.getTestCameras()},
+                            {'name': 'train', 'cameras': scene.getTrainCameras()})
     for config in validation_configs:
         if config['cameras'] and len(config['cameras']) > 0:
             psnr_test_hdr = 0.0
@@ -175,7 +177,7 @@ def testing_report(exp_logger, iteration: int, scene: Scene, renderFunc, renderA
 
                 align_debug_path = os.path.join(log_path, 'test_set_vis', str(iteration))
                 os.makedirs(align_debug_path,exist_ok=True)
-                pyexr.write(os.path.join(align_debug_path, 'render_{}_hdr.exr'.format(viewpoint.image_name)), image_hdr_raw.permute(1, 2, 0).cpu().numpy() * args.max_radiance)
+                pyexr.write(os.path.join(align_debug_path, '{}.exr'.format(viewpoint.image_name)), image_hdr_raw.permute(1, 2, 0).cpu().numpy() * args.max_radiance)
         
             psnr_test_hdr /= len(config['cameras'])
             ssim_test_hdr /= len(config['cameras'])
@@ -219,7 +221,7 @@ if __name__ == "__main__":
     args.save_iterations.append(args.iterations)
     
     os.environ["CUDA_DEVICE_ORDER"] = 'PCI_BUS_ID'
-    os.environ["CUDA_VISIBLE_DEVICES"] = args.gpu_id
+    # os.environ["CUDA_VISIBLE_DEVICES"] = args.gpu_id
 
     print("Optimizing scene " + args.config.split("/")[-1].split(".")[0])
 
