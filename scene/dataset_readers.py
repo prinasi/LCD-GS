@@ -168,9 +168,10 @@ def readColmapSceneInfo(path, eval, llffhold: int = 5):
         train_cam_infos = cam_infos
         test_cam_infos = []
 
-    r99 = max([np.percentile(cam.image, 99) for cam in train_cam_infos])
-    max_radiance = max([np.max(cam.image) for cam in train_cam_infos])
-    max_radiance /= max(r99, 1.0)
+    # r99 = max([np.percentile(cam.image, 99) for cam in train_cam_infos])
+    # max_radiance = max([np.max(cam.image) for cam in train_cam_infos])
+    # max_radiance /= max(r99, 1.0)
+    max_radiance = 1.0
     
     nerf_normalization = getNerfppNorm(train_cam_infos)
 

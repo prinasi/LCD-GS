@@ -22,8 +22,8 @@ def loadCam(args, id, cam_info):
     if args.resolution != 1.0:
         resolution = round(orig_w/args.resolution), round(orig_h/args.resolution)
         resized_image_hdr = F.interpolate(
-            torch.tensor(cam_info.image).permute(2, 0, 1), size=resolution, mode="bilinear", align_corners=False
-        )
+            torch.tensor(cam_info.image).permute(2, 0, 1).unsqueeze(0), size=resolution, mode="bilinear", align_corners=False
+        ).squeeze(0)
     else:
         resized_image_hdr = torch.tensor(cam_info.image).permute(2, 0, 1)
 

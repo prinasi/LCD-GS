@@ -19,10 +19,9 @@ from lpipsPyTorch import lpips
 from scene import Scene, GaussianModel
 from utils.general_utils import safe_state, gen_log
 from tqdm import tqdm
-from utils.image_utils import psnr, time2file_name
+from utils.image_utils import psnr
 from argparse import ArgumentParser, Namespace
 from arguments import ModelParams, PipelineParams, OptimizationParams
-import datetime
 import yaml
 import time
 import pyexr
@@ -88,7 +87,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
         # Loss
         gt_image_hdr = tonemap(viewpoint_cam.original_image.cuda())
 
-        Ll1_hdr = l1_loss(image_hdr, gt_image_hdr, weighted_loss=True)
+        Ll1_hdr = l1_loss(image_hdr, gt_image_hdr, weighted_loss=False)
         loss = (1.0 - opt.lambda_dssim) * Ll1_hdr + opt.lambda_dssim * (1.0 - ssim(image_hdr, gt_image_hdr))
         loss.backward()
         iter_end.record()

@@ -54,7 +54,7 @@ class ModelParams(ParamGroup):
         self._source_path = ""
         self._model_path = ""
         self._images = "exr"
-        self._resolution = 1.0
+        self._resolution = 2.0
         self._white_background = False
         self.data_device = "cuda"
         self.dataset_type = "real_llff"
