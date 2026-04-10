@@ -25,7 +25,7 @@ from arguments import ModelParams, PipelineParams, OptimizationParams
 import yaml
 import time
 import pyexr
-
+from torch.utils.tensorboard import SummaryWriter
 
 def tonemap(x: torch.Tensor, mu: float = 5000.0) -> torch.Tensor:
     assert torch.all(x >= 0), "Input to tonemap must be non-negative"
@@ -35,6 +35,9 @@ def tonemap(x: torch.Tensor, mu: float = 5000.0) -> torch.Tensor:
 def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoint_iterations, checkpoint, debug_from: int):
     first_iter = 0
     exp_logger, log_path = prepare_output_and_logger(dataset)
+
+    # TensorBoard
+    tb_writer = SummaryWriter(log_dir=log_path)
     exp_logger.info("Training parameters: {}".format(vars(opt)))
     exp_logger.info("Pipeline parameters: {}".format(vars(pipe)))
 
@@ -54,7 +57,10 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
     if args.test_only:
         with torch.no_grad():
             exp_logger.info("\n[TESTING ONLY]")
-            testing_report(exp_logger, [0], scene, render, (pipe, background), log_path, args=dataset)
+            testing_report(exp_logger, 0, scene, render, (pipe, background), log_path, args=dataset, tb_writer=tb_writer)
+            if tb_writer is not None:
+                tb_writer.flush()
+                tb_writer.close()
             return 
 
     viewpoint_stack = None
@@ -93,6 +99,20 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
         iter_end.record()
 
         with torch.no_grad():
+            # TensorBoard: training scalars
+            if tb_writer is not None:
+                tb_writer.add_scalar("train/loss_total", float(loss.item()), iteration)
+                tb_writer.add_scalar("train/loss_l1_hdr", float(Ll1_hdr.item()), iteration)
+                tb_writer.add_scalar("train/num_points", int(gaussians.get_xyz.shape[0]), iteration)
+                tb_writer.add_scalar("train/iter_time_ms", float(iter_start.elapsed_time(iter_end)), iteration)
+                # Try to log optimizer LR if present
+                try:
+                    lr = gaussians.optimizer.param_groups[0].get("lr", None)
+                    if lr is not None:
+                        tb_writer.add_scalar("train/lr", float(lr), iteration)
+                except Exception:
+                    pass
+
             # Progress bar
             ema_loss_for_log = 0.4 * loss.item() + 0.6 * ema_loss_for_log
             if iteration % 10 == 0:
@@ -102,8 +122,9 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
                 progress_bar.close()
 
             # Log and save
-            training_report(exp_logger, iteration, Ll1_hdr, loss, iter_start.elapsed_time(iter_end), 
-                            testing_iterations, scene, render, (pipe, background), log_path, args=dataset)
+            training_report(exp_logger, iteration, Ll1_hdr, loss, iter_start.elapsed_time(iter_end),
+                            testing_iterations, scene, render, (pipe, background), log_path, args=dataset,
+                            tb_writer=tb_writer)
             if (iteration in saving_iterations):
                 exp_logger.info("\n[ITER {}] Saving Gaussians".format(iteration))
                 scene.save(iteration)
@@ -130,6 +151,10 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
                 exp_logger.info("\n[ITER {}] Saving Checkpoint".format(iteration))
                 torch.save((gaussians.capture(), iteration), scene.model_path + "/chkpnt" + str(iteration) + ".pth")
 
+    if tb_writer is not None:
+        tb_writer.flush()
+        tb_writer.close()
+
 
 def prepare_output_and_logger(args):    
     if not args.model_path:
@@ -150,15 +175,19 @@ def prepare_output_and_logger(args):
     return exp_logger, log_path
 
 
-def testing_report(exp_logger, iteration: int, scene: Scene, renderFunc, renderArgs, log_path: str, args):
+def testing_report(exp_logger, iteration: int, scene: Scene, renderFunc, renderArgs, log_path: str, args, tb_writer=None):
     validation_configs = ({'name': 'test', 'cameras': scene.getTestCameras()},
-                            {'name': 'train', 'cameras': scene.getTrainCameras()})
+                          {'name': 'train', 'cameras': scene.getTrainCameras()}
+                            )
     for config in validation_configs:
         if config['cameras'] and len(config['cameras']) > 0:
             psnr_test_hdr = 0.0
             ssim_test_hdr = 0.0
             lpips_test_hdr = 0.0
             time_cost = 0.0
+
+            align_debug_path = os.path.join(log_path, 'test_set_vis', str(iteration))
+            os.makedirs(align_debug_path,exist_ok=True)
 
             for viewpoint in tqdm(config['cameras']):
                 time_start = time.time()
@@ -174,26 +203,43 @@ def testing_report(exp_logger, iteration: int, scene: Scene, renderFunc, renderA
                 ssim_test_hdr += ssim(image_hdr, gt_image_hdr).mean().double()
                 lpips_test_hdr += lpips(image_hdr, gt_image_hdr, net_type='alex').mean().double()
 
-                align_debug_path = os.path.join(log_path, 'test_set_vis', str(iteration))
-                os.makedirs(align_debug_path,exist_ok=True)
+                # if iteration == 30000:
                 pyexr.write(os.path.join(align_debug_path, '{}.exr'.format(viewpoint.image_name)), image_hdr_raw.permute(1, 2, 0).cpu().numpy() * args.max_radiance)
         
             psnr_test_hdr /= len(config['cameras'])
             ssim_test_hdr /= len(config['cameras'])
             lpips_test_hdr /= len(config['cameras'])
 
+            # TensorBoard: evaluation scalars
+            if tb_writer is not None:
+                prefix = f"eval/{config['name']}"
+                # Ensure python floats (psnr/ssim/lpips are torch scalars)
+                tb_writer.add_scalar(f"{prefix}/psnr_hdr", float(psnr_test_hdr.item()), iteration)
+                tb_writer.add_scalar(f"{prefix}/ssim_hdr", float(ssim_test_hdr.item()), iteration)
+                tb_writer.add_scalar(f"{prefix}/lpips_hdr", float(lpips_test_hdr.item()), iteration)
+                tb_writer.add_scalar(f"{prefix}/time_s", float(time_cost), iteration)
+                try:
+                    tb_writer.add_scalar(f"{prefix}/fps", float(len(config['cameras']) / time_cost), iteration)
+                except Exception:
+                    pass
+
             exp_logger.info("[ITER {}] HDR Evaluating {}: PSNR {}, SSIM {}, LPIPS {}".format(iteration, config['name'], psnr_test_hdr, ssim_test_hdr, lpips_test_hdr))
             exp_logger.info("[ITER {}] Time cost: {} s, Test speed: {} fps".format(iteration, time_cost, len(config['cameras']) / time_cost))
 
 
-def training_report(exp_logger, iteration, Ll1_hdr, loss, elapsed, testing_iterations, scene: Scene, renderFunc, renderArgs, log_path, args):
+def training_report(exp_logger, iteration, Ll1_hdr, loss, elapsed, testing_iterations, scene: Scene, renderFunc, renderArgs, log_path, args, tb_writer=None):
     if exp_logger and (iteration == 0 or (iteration) % 100 == 0):
         exp_logger.info(f"Iter:{iteration}, HDR L1 loss={Ll1_hdr.item():.4g}, Total loss={loss.item():.4g}, Time:{int(elapsed)}")
 
-    # Report test and samples of training set
+    # TensorBoard: keep a second channel that follows the same cadence as the console logger
+    # if tb_writer is not None and (iteration == 0 or (iteration) % 100 == 0):
+    #     tb_writer.add_scalar("train_100/loss_total", float(loss.item()), iteration)
+    #     tb_writer.add_scalar("train_100/loss_l1_hdr", float(Ll1_hdr.item()), iteration)
+    #     tb_writer.add_scalar("train_100/iter_time_ms", float(elapsed), iteration)
+
     if iteration in testing_iterations:
         torch.cuda.empty_cache()
-        testing_report(exp_logger, iteration, scene, renderFunc, renderArgs, log_path, args=args)
+        testing_report(exp_logger, iteration, scene, renderFunc, renderArgs, log_path, args=args, tb_writer=tb_writer)
         torch.cuda.empty_cache()
 
 
