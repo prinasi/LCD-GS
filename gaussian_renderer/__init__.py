@@ -70,10 +70,10 @@ def render(viewpoint_camera, pc: GaussianModel, pipe, bg_color: torch.Tensor, it
         dir_pp = pc.get_xyz - viewpoint_camera.camera_center
         dir_pp_normalized = dir_pp / dir_pp.norm(dim=1, keepdim=True)
         sh2rgb = eval_sh(pc.active_sh_degree, shs_view, dir_pp_normalized)
-        # colors = torch.clamp(sh2rgb + 0.5, 0.0, 1.0)
         colors = torch.clamp_min(sh2rgb + 0.5, 0.0)
         colors = colors / (colors.sum(dim=1, keepdim=True) + 1e-6)
         colors_precomp = colors * torch.exp(luminance)
+        # colors_precomp = colors * torch.nn.functional.softplus(luminance)
     else:
         colors_precomp = override_color
     

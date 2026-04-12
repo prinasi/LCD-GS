@@ -71,7 +71,7 @@ def readColmapCameras(cam_extrinsics, cam_intrinsics: dict, basedir):
     for key in cam_extrinsics:
         extr = cam_extrinsics[key]
         intr = cam_intrinsics[extr.camera_id]
-        exr_name = extr.name.split("_")[0] + ".exr"
+        exr_name = os.path.splitext(extr.name)[0].split("_")[0] + ".exr"
 
         height = intr.height
         width = intr.width
@@ -80,11 +80,11 @@ def readColmapCameras(cam_extrinsics, cam_intrinsics: dict, basedir):
         R = np.transpose(qvec2rotmat(extr.qvec))
         T = np.array(extr.tvec)
 
-        if intr.model=="SIMPLE_PINHOLE":
+        if intr.model == "SIMPLE_PINHOLE" or intr.model == "SIMPLE_RADIAL":
             focal_length_x = intr.params[0]
             FovY = focal2fov(focal_length_x, height)
             FovX = focal2fov(focal_length_x, width)
-        elif intr.model=="PINHOLE":
+        elif intr.model == "PINHOLE":
             focal_length_x = intr.params[0]
             focal_length_y = intr.params[1]
             FovY = focal2fov(focal_length_y, height)
