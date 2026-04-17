@@ -177,7 +177,7 @@ def prepare_output_and_logger(args):
 
 def testing_report(exp_logger, iteration: int, scene: Scene, renderFunc, renderArgs, log_path: str, args, tb_writer=None):
     validation_configs = ({'name': 'test', 'cameras': scene.getTestCameras()},
-                          {'name': 'train', 'cameras': scene.getTrainCameras()}
+                          # {'name': 'train', 'cameras': scene.getTrainCameras()}
                             )
     for config in validation_configs:
         if config['cameras'] and len(config['cameras']) > 0:
@@ -195,15 +195,16 @@ def testing_report(exp_logger, iteration: int, scene: Scene, renderFunc, renderA
                 time_end = time.time()
                 time_cost += time_end - time_start
                 
-                image_hdr = tonemap(image_hdr_raw / image_hdr_raw.max())
+                # image_hdr = tonemap(image_hdr_raw / image_hdr_raw.max())
+                image_hdr = tonemap(torch.clamp(image_hdr_raw, 0.0, 1.0))
                 gt_image_hdr = viewpoint.original_image.to("cuda")
-                gt_image_hdr = tonemap(gt_image_hdr / gt_image_hdr.max())
+                # gt_image_hdr = tonemap(gt_image_hdr / gt_image_hdr.max())
+                gt_image_hdr = tonemap(torch.clamp(gt_image_hdr, 0.0, 1.0))
                 
                 psnr_test_hdr += psnr(image_hdr, gt_image_hdr).mean().double()
                 ssim_test_hdr += ssim(image_hdr, gt_image_hdr).mean().double()
                 lpips_test_hdr += lpips(image_hdr, gt_image_hdr, net_type='alex').mean().double()
 
-                # if iteration == 30000:
                 pyexr.write(os.path.join(align_debug_path, '{}.exr'.format(viewpoint.image_name)), image_hdr_raw.permute(1, 2, 0).cpu().numpy() * args.max_radiance)
         
             psnr_test_hdr /= len(config['cameras'])
@@ -229,13 +230,8 @@ def testing_report(exp_logger, iteration: int, scene: Scene, renderFunc, renderA
 
 def training_report(exp_logger, iteration, Ll1_hdr, loss, elapsed, testing_iterations, scene: Scene, renderFunc, renderArgs, log_path, args, tb_writer=None):
     if exp_logger and (iteration == 0 or (iteration) % 100 == 0):
+        torch.cuda.empty_cache()
         exp_logger.info(f"Iter:{iteration}, HDR L1 loss={Ll1_hdr.item():.4g}, Total loss={loss.item():.4g}, Time:{int(elapsed)}")
-
-    # TensorBoard: keep a second channel that follows the same cadence as the console logger
-    # if tb_writer is not None and (iteration == 0 or (iteration) % 100 == 0):
-    #     tb_writer.add_scalar("train_100/loss_total", float(loss.item()), iteration)
-    #     tb_writer.add_scalar("train_100/loss_l1_hdr", float(Ll1_hdr.item()), iteration)
-    #     tb_writer.add_scalar("train_100/iter_time_ms", float(elapsed), iteration)
 
     if iteration in testing_iterations:
         torch.cuda.empty_cache()
