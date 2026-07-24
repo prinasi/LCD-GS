@@ -24,6 +24,7 @@ from argparse import ArgumentParser, Namespace
 from arguments import ModelParams, PipelineParams, OptimizationParams
 import yaml
 import time
+import json
 import pyexr
 from torch.utils.tensorboard import SummaryWriter
 
@@ -57,7 +58,9 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
     if args.test_only:
         with torch.no_grad():
             exp_logger.info("\n[TESTING ONLY]")
-            testing_report(exp_logger, 0, scene, render, (pipe, background), log_path, args=dataset, tb_writer=tb_writer)
+            testing_report(exp_logger, 0, scene, render, (pipe, background), log_path, args=dataset,
+                           tb_writer=tb_writer, training_time_s=0.0,
+                           training_memory_peak_mib=float(torch.cuda.max_memory_allocated() / (1024 ** 2)))
             if tb_writer is not None:
                 tb_writer.flush()
                 tb_writer.close()
@@ -65,6 +68,9 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
 
     viewpoint_stack = None
     ema_loss_for_log = 0.0
+    torch.cuda.reset_peak_memory_stats()
+    training_start_time = time.perf_counter()
+    evaluation_time_s = 0.0
     progress_bar = tqdm(range(first_iter, opt.iterations), desc="Training progress")
     first_iter += 1
     for iteration in range(first_iter, opt.iterations + 1):        
@@ -122,9 +128,18 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
                 progress_bar.close()
 
             # Log and save
-            training_report(exp_logger, iteration, Ll1_hdr, loss, iter_start.elapsed_time(iter_end),
-                            testing_iterations, scene, render, (pipe, background), log_path, args=dataset,
-                            tb_writer=tb_writer)
+            if iteration in testing_iterations:
+                # Finish queued training work before taking wall-clock and memory snapshots.
+                torch.cuda.synchronize()
+                training_time_s = time.perf_counter() - training_start_time - evaluation_time_s
+                training_memory_peak_mib = float(torch.cuda.max_memory_allocated() / (1024 ** 2))
+            else:
+                training_time_s = None
+                training_memory_peak_mib = None
+            evaluation_time_s += training_report(
+                exp_logger, iteration, Ll1_hdr, loss, iter_start.elapsed_time(iter_end), testing_iterations,
+                scene, render, (pipe, background), log_path, args=dataset, tb_writer=tb_writer,
+                training_time_s=training_time_s, training_memory_peak_mib=training_memory_peak_mib)
             if (iteration in saving_iterations):
                 exp_logger.info("\n[ITER {}] Saving Gaussians".format(iteration))
                 scene.save(iteration)
@@ -161,7 +176,9 @@ def prepare_output_and_logger(args):
         # date_time = str(datetime.datetime.now())
         # date_time = time2file_name(date_time)
         # args.model_path = os.path.join("./output/", args.method, args.scene, date_time)
-        args.model_path = os.path.join("./output/", args.method, args.scene)
+        # args.model_path = os.path.join("./output/", args.method, args.scene)
+        # args.model_path = os.path.join("./output/real_exp", args.scene)
+        raise ValueError("Output folder not specified. Please provide --model_path argument.")
         
     # Set up output folder
     print("Output folder: {}".format(args.model_path))
@@ -175,7 +192,18 @@ def prepare_output_and_logger(args):
     return exp_logger, log_path
 
 
-def testing_report(exp_logger, iteration: int, scene: Scene, renderFunc, renderArgs, log_path: str, args, tb_writer=None):
+def write_metrics_summary(log_path, metrics):
+    """Persist the latest machine-readable scene metrics for batch scripts."""
+    summary_path = os.path.join(log_path, "metrics_summary.json")
+    with open(summary_path, "w") as summary_file:
+        json.dump(metrics, summary_file, indent=2, sort_keys=True)
+        summary_file.write("\n")
+    return summary_path
+
+
+def testing_report(exp_logger, iteration: int, scene: Scene, renderFunc, renderArgs, log_path: str, args,
+                   tb_writer=None, training_time_s=None, training_memory_peak_mib=None):
+    evaluation_start_time = time.perf_counter()
     validation_configs = ({'name': 'test', 'cameras': scene.getTestCameras()},
                           # {'name': 'train', 'cameras': scene.getTrainCameras()}
                             )
@@ -190,17 +218,27 @@ def testing_report(exp_logger, iteration: int, scene: Scene, renderFunc, renderA
             os.makedirs(align_debug_path,exist_ok=True)
 
             for viewpoint in tqdm(config['cameras']):
+                # CUDA launches are asynchronous; synchronize so FPS reflects renderer time.
+                torch.cuda.synchronize()
                 time_start = time.time()
                 image_hdr_raw = renderFunc(viewpoint, scene.gaussians, *renderArgs, iteration=iteration)["render"]
+                torch.cuda.synchronize()
                 time_end = time.time()
                 time_cost += time_end - time_start
                 
                 # image_hdr = tonemap(image_hdr_raw / image_hdr_raw.max())
-                image_hdr = tonemap(torch.clamp(image_hdr_raw, 0.0, 1.0))
+                # image_hdr = tonemap(torch.clamp(image_hdr_raw, 0.0, 1.0))
                 gt_image_hdr = viewpoint.original_image.to("cuda")
                 # gt_image_hdr = tonemap(gt_image_hdr / gt_image_hdr.max())
-                gt_image_hdr = tonemap(torch.clamp(gt_image_hdr, 0.0, 1.0))
+                # gt_image_hdr = tonemap(torch.clamp(gt_image_hdr, 0.0, 1.0))
                 
+                if gt_image_hdr.max() > 1.0:
+                    image_hdr = tonemap(image_hdr_raw / image_hdr_raw.max())
+                    gt_image_hdr = tonemap(gt_image_hdr / gt_image_hdr.max())
+                else:
+                    image_hdr = tonemap(torch.clamp(image_hdr_raw, 0.0, 1.0))
+                    gt_image_hdr = tonemap(torch.clamp(gt_image_hdr, 0.0, 1.0))
+
                 psnr_test_hdr += psnr(image_hdr, gt_image_hdr).mean().double()
                 ssim_test_hdr += ssim(image_hdr, gt_image_hdr).mean().double()
                 lpips_test_hdr += lpips(image_hdr, gt_image_hdr, net_type='alex').mean().double()
@@ -210,6 +248,22 @@ def testing_report(exp_logger, iteration: int, scene: Scene, renderFunc, renderA
             psnr_test_hdr /= len(config['cameras'])
             ssim_test_hdr /= len(config['cameras'])
             lpips_test_hdr /= len(config['cameras'])
+            fps = len(config['cameras']) / time_cost if time_cost > 0 else 0.0
+
+            metrics = {
+                "scene": args.scene,
+                "iteration": int(iteration),
+                "num_test_views": len(config['cameras']),
+                "psnr": float(psnr_test_hdr.item()),
+                "ssim": float(ssim_test_hdr.item()),
+                "lpips": float(lpips_test_hdr.item()),
+                "fps": float(fps),
+                "render_time_s": float(time_cost),
+                "training_time_s": float(training_time_s) if training_time_s is not None else None,
+                "training_memory_peak_mib": training_memory_peak_mib,
+                "primitives": int(scene.gaussians.get_xyz.shape[0]),
+            }
+            summary_path = write_metrics_summary(log_path, metrics)
 
             # TensorBoard: evaluation scalars
             if tb_writer is not None:
@@ -219,24 +273,33 @@ def testing_report(exp_logger, iteration: int, scene: Scene, renderFunc, renderA
                 tb_writer.add_scalar(f"{prefix}/ssim_hdr", float(ssim_test_hdr.item()), iteration)
                 tb_writer.add_scalar(f"{prefix}/lpips_hdr", float(lpips_test_hdr.item()), iteration)
                 tb_writer.add_scalar(f"{prefix}/time_s", float(time_cost), iteration)
-                try:
-                    tb_writer.add_scalar(f"{prefix}/fps", float(len(config['cameras']) / time_cost), iteration)
-                except Exception:
-                    pass
+                tb_writer.add_scalar(f"{prefix}/fps", float(fps), iteration)
 
             exp_logger.info("[ITER {}] HDR Evaluating {}: PSNR {}, SSIM {}, LPIPS {}".format(iteration, config['name'], psnr_test_hdr, ssim_test_hdr, lpips_test_hdr))
-            exp_logger.info("[ITER {}] Time cost: {} s, Test speed: {} fps".format(iteration, time_cost, len(config['cameras']) / time_cost))
+            exp_logger.info("[ITER {}] Time cost: {} s, Test speed: {} fps".format(iteration, time_cost, fps))
+            exp_logger.info("[ITER {}] Result summary: PSNR {:.4f}, SSIM {:.4f}, LPIPS {:.4f}, FPS {:.2f}, "
+                            "Training Memory {:.1f} MiB, Training Time {}, Primitives {} (saved to {})".format(
+                                iteration, metrics["psnr"], metrics["ssim"], metrics["lpips"], metrics["fps"],
+                                metrics["training_memory_peak_mib"],
+                                "N/A" if metrics["training_time_s"] is None else "{:.2f} s".format(metrics["training_time_s"]),
+                                metrics["primitives"], summary_path))
+    return time.perf_counter() - evaluation_start_time
 
 
-def training_report(exp_logger, iteration, Ll1_hdr, loss, elapsed, testing_iterations, scene: Scene, renderFunc, renderArgs, log_path, args, tb_writer=None):
+def training_report(exp_logger, iteration, Ll1_hdr, loss, elapsed, testing_iterations, scene: Scene, renderFunc, renderArgs,
+                    log_path, args, tb_writer=None, training_time_s=None, training_memory_peak_mib=None):
     if exp_logger and (iteration == 0 or (iteration) % 100 == 0):
         torch.cuda.empty_cache()
         exp_logger.info(f"Iter:{iteration}, HDR L1 loss={Ll1_hdr.item():.4g}, Total loss={loss.item():.4g}, Time:{int(elapsed)}")
 
     if iteration in testing_iterations:
         torch.cuda.empty_cache()
-        testing_report(exp_logger, iteration, scene, renderFunc, renderArgs, log_path, args=args, tb_writer=tb_writer)
+        evaluation_time_s = testing_report(exp_logger, iteration, scene, renderFunc, renderArgs, log_path, args=args,
+                                           tb_writer=tb_writer, training_time_s=training_time_s,
+                                           training_memory_peak_mib=training_memory_peak_mib)
         torch.cuda.empty_cache()
+        return evaluation_time_s
+    return 0.0
 
 
 if __name__ == "__main__":

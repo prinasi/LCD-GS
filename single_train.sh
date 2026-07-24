@@ -1,12 +1,171 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -euo pipefail
 
-if [[ $# -ne 2 ]];
-then
-    echo "bash $0 <scene> <gpu>";
-    exit;
+# Train one or more HDR-3DGS scenes and print a comparable metric table.
+# Only the synthetic and real scenes defined under config/ are accepted.
+
+CONFIG_ROOT="config"
+MODEL_PATH="output"
+MODEL_PATH_EXPLICIT=0
+PYTHON_BIN="${PYTHON:-python3}"
+
+usage() {
+    cat <<EOF
+Usage:
+  bash $0 <synthetic|real>/<scene|all>|all|<synthetic-scene> <gpu_id> [options]
+
+Examples:
+  bash $0 bear 0
+  bash $0 synthetic/all 0 --model_path results/hdr3dgs
+  bash $0 real/desk 1 --model_path /data/experiments/hdr3dgs/desk
+  bash $0 all 0 --test_iterations 30000
+
+Options:
+  --model_path PATH    Exact output directory for one scene; output root for */all (default: output)
+  --python PATH        Python executable (default: python3 or \$PYTHON)
+  -h, --help           Show this help
+
+All remaining options are forwarded to train.py. For a single scene,
+--model_path is passed to train.py unchanged. For */all, results are written to
+<model_path>/<synthetic|real>/<scene>/metrics_summary.json.
+EOF
+}
+
+die() {
+    echo "Error: $*" >&2
+    exit 1
+}
+
+[[ $# -ge 2 ]] || { usage >&2; exit 2; }
+
+TARGET="$1"
+GPU="$2"
+shift 2
+
+TRAIN_ARGS=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --model_path)
+            [[ $# -ge 2 ]] || die "Missing value for $1"
+            MODEL_PATH="$2"
+            MODEL_PATH_EXPLICIT=1
+            shift 2
+            ;;
+        --python)
+            [[ $# -ge 2 ]] || die "Missing value for --python"
+            PYTHON_BIN="$2"
+            shift 2
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            TRAIN_ARGS+=("$1")
+            shift
+            ;;
+    esac
+done
+
+command -v "$PYTHON_BIN" >/dev/null 2>&1 || die "Python executable not found: $PYTHON_BIN"
+
+SYNTHETIC_SCENES=()
+REAL_SCENES=()
+while IFS= read -r config_file; do
+    SYNTHETIC_SCENES+=("$(basename "${config_file%.yaml}")")
+done < <(find "$CONFIG_ROOT" -maxdepth 1 -type f -name '*.yaml' -print | sort)
+while IFS= read -r config_file; do
+    REAL_SCENES+=("$(basename "${config_file%.yaml}")")
+done < <(find "$CONFIG_ROOT/real" -maxdepth 1 -type f -name '*.yaml' -print | sort)
+
+[[ ${#SYNTHETIC_SCENES[@]} -gt 0 ]] || die "No synthetic configs found under $CONFIG_ROOT"
+[[ ${#REAL_SCENES[@]} -gt 0 ]] || die "No real configs found under $CONFIG_ROOT/real"
+
+declare -a DATASETS=()
+declare -a SCENES=()
+add_scene() {
+    DATASETS+=("$1")
+    SCENES+=("$2")
+}
+
+case "$TARGET" in
+    all)
+        for scene in "${SYNTHETIC_SCENES[@]}"; do add_scene synthetic "$scene"; done
+        for scene in "${REAL_SCENES[@]}"; do add_scene real "$scene"; done
+        ;;
+    synthetic/all)
+        for scene in "${SYNTHETIC_SCENES[@]}"; do add_scene synthetic "$scene"; done
+        ;;
+    real/all)
+        for scene in "${REAL_SCENES[@]}"; do add_scene real "$scene"; done
+        ;;
+    synthetic/*|real/*)
+        dataset="${TARGET%%/*}"
+        scene="${TARGET#*/}"
+        [[ -n "$scene" && "$scene" != */* ]] || die "Invalid target: $TARGET"
+        if [[ "$dataset" == real ]]; then
+            [[ -f "$CONFIG_ROOT/real/$scene.yaml" ]] || die "No config for $TARGET"
+        else
+            [[ -f "$CONFIG_ROOT/$scene.yaml" ]] || die "No config for $TARGET"
+        fi
+        add_scene "$dataset" "$scene"
+        ;;
+    *)
+        [[ -f "$CONFIG_ROOT/$TARGET.yaml" ]] || die "Unknown synthetic scene '$TARGET'. Use synthetic/<scene>, real/<scene>, or all."
+        add_scene synthetic "$TARGET"
+        ;;
+esac
+
+SUMMARY_FILE="$(mktemp "${TMPDIR:-/tmp}/hdr3dgs_metrics.XXXXXX")"
+trap 'rm -f "$SUMMARY_FILE"' EXIT
+printf 'Dataset\tScene\tPSNR\tSSIM\tLPIPS\tFPS\tTraining Memory (MiB)\tTraining Time (s)\tPrimitives\tOutput\n' > "$SUMMARY_FILE"
+
+for index in "${!SCENES[@]}"; do
+    dataset="${DATASETS[$index]}"
+    scene="${SCENES[$index]}"
+    if [[ "$dataset" == real ]]; then
+        config_file="$CONFIG_ROOT/real/$scene.yaml"
+    else
+        config_file="$CONFIG_ROOT/$scene.yaml"
+    fi
+    if [[ "$MODEL_PATH_EXPLICIT" -eq 1 && "${#SCENES[@]}" -eq 1 ]]; then
+        # Keep train.py's --model_path semantics for an individual scene.
+        model_path="$MODEL_PATH"
+    else
+        # Batch runs need one directory per dataset/scene, including duplicate names such as desk.
+        model_path="$MODEL_PATH/$dataset/$scene"
+    fi
+
+    echo "==> Training $dataset/$scene"
+    CUDA_VISIBLE_DEVICES="$GPU" "$PYTHON_BIN" train.py --config "$config_file" --model_path "$model_path" --eval --gpu_id "$GPU" "${TRAIN_ARGS[@]}"
+
+    metrics_path="$model_path/metrics_summary.json"
+    if [[ -f "$metrics_path" ]]; then
+        "$PYTHON_BIN" - "$metrics_path" "$dataset" "$scene" "$model_path" >> "$SUMMARY_FILE" <<'PY'
+import json
+import sys
+
+metrics_path, dataset, scene, output = sys.argv[1:]
+with open(metrics_path, encoding="utf-8") as f:
+    metrics = json.load(f)
+def value(key, precision):
+    item = metrics.get(key)
+    return "N/A" if item is None else format(item, precision)
+print("\t".join([
+    dataset, scene, value("psnr", ".4f"), value("ssim", ".4f"), value("lpips", ".4f"),
+    value("fps", ".2f"), value("training_memory_peak_mib", ".1f"),
+    value("training_time_s", ".2f"), str(metrics.get("primitives", "N/A")), output,
+]))
+PY
+    else
+        printf '%s\t%s\tN/A\tN/A\tN/A\tN/A\tN/A\tN/A\tN/A\t%s\n' "$dataset" "$scene" "$model_path" >> "$SUMMARY_FILE"
+        echo "Warning: no metrics summary produced for $dataset/$scene" >&2
+    fi
+done
+
+echo
+if command -v column >/dev/null 2>&1; then
+    column -t -s $'\t' "$SUMMARY_FILE"
+else
+    cat "$SUMMARY_FILE"
 fi
-
-SCENE=$1
-GPU=$2
-
-CUDA_VISIBLE_DEVICES=$GPU python3 train.py --config config/"$SCENE".yaml --eval --gpu_id "$GPU"
