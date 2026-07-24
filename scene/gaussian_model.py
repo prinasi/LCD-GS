@@ -363,7 +363,24 @@ class GaussianModel:
         self.denom = torch.zeros((self.get_xyz.shape[0], 1), device="cuda")
         self.max_radii2D = torch.zeros((self.get_xyz.shape[0]), device="cuda")
 
-    def densify_and_split(self, grads, grad_threshold, scene_extent, N=2):
+    @staticmethod
+    def _limit_selection(selected_pts_mask, scores, max_points):
+        """Keep at most ``max_points`` selected points with the largest scores."""
+        if max_points is None:
+            return selected_pts_mask
+        if max_points <= 0:
+            return torch.zeros_like(selected_pts_mask)
+
+        selected_indices = torch.where(selected_pts_mask)[0]
+        if selected_indices.numel() <= max_points:
+            return selected_pts_mask
+
+        top_indices = torch.topk(scores[selected_indices], k=max_points, sorted=False).indices
+        limited_mask = torch.zeros_like(selected_pts_mask)
+        limited_mask[selected_indices[top_indices]] = True
+        return limited_mask
+
+    def densify_and_split(self, grads, grad_threshold, scene_extent, N=2, max_new_points=None):
         n_init_points = self.get_xyz.shape[0]
         # Extract points that satisfy the gradient condition
         padded_grad = torch.zeros((n_init_points), device="cuda")
@@ -371,6 +388,9 @@ class GaussianModel:
         selected_pts_mask = torch.where(padded_grad >= grad_threshold, True, False)
         selected_pts_mask = torch.logical_and(selected_pts_mask,
                                               torch.max(self.get_scaling, dim=1).values > self.percent_dense*scene_extent)
+        selected_pts_mask = self._limit_selection(selected_pts_mask, padded_grad, max_new_points)
+        if not selected_pts_mask.any():
+            return
 
         stds = self.get_scaling[selected_pts_mask].repeat(N,1)
         means =torch.zeros((stds.size(0), 3),device="cuda")
@@ -384,16 +404,20 @@ class GaussianModel:
         new_features_rest = self._features_rest[selected_pts_mask].repeat(N,1,1)
         new_opacity = self._opacity[selected_pts_mask].repeat(N,1)
 
+        # Remove parents before appending children.  Besides avoiding a temporary
+        # 2x allocation spike, this keeps the population under the hard budget.
+        self.prune_points(selected_pts_mask)
         self.densification_postfix(new_xyz, new_features_dc, new_features_rest, new_opacity, new_scaling, new_rotation, new_lum)
 
-        prune_filter = torch.cat((selected_pts_mask, torch.zeros(N * selected_pts_mask.sum(), device="cuda", dtype=bool)))
-        self.prune_points(prune_filter)
-
-    def densify_and_clone(self, grads, grad_threshold, scene_extent):
+    def densify_and_clone(self, grads, grad_threshold, scene_extent, max_new_points=None):
         # Extract points that satisfy the gradient condition
         selected_pts_mask = torch.where(torch.norm(grads, dim=-1) >= grad_threshold, True, False)
         selected_pts_mask = torch.logical_and(selected_pts_mask,
                                               torch.max(self.get_scaling, dim=1).values <= self.percent_dense*scene_extent)
+        selected_pts_mask = self._limit_selection(
+            selected_pts_mask, torch.norm(grads, dim=-1), max_new_points)
+        if not selected_pts_mask.any():
+            return
         
         new_xyz = self._xyz[selected_pts_mask]
         new_lum = self._lum[selected_pts_mask]
@@ -405,12 +429,36 @@ class GaussianModel:
 
         self.densification_postfix(new_xyz, new_features_dc, new_features_rest, new_opacities, new_scaling, new_rotation, new_lum)
 
-    def densify_and_prune(self, max_grad, min_opacity, extent, max_screen_size):
+    def enforce_max_gaussians(self, max_gaussians):
+        """Trim an oversized model, retaining the most opaque Gaussians."""
+        if max_gaussians is not None:
+            max_gaussians = int(max_gaussians)
+            if max_gaussians <= 0:
+                raise ValueError("max_gaussians must be positive or None")
+        if max_gaussians is None or self.get_xyz.shape[0] <= max_gaussians:
+            return
+
+        keep_indices = torch.topk(self.get_opacity.squeeze(), k=max_gaussians, sorted=False).indices
+        keep_mask = torch.zeros(self.get_xyz.shape[0], device="cuda", dtype=bool)
+        keep_mask[keep_indices] = True
+        self.prune_points(~keep_mask)
+
+    def densify_and_prune(self, max_grad, min_opacity, extent, max_screen_size, max_gaussians=None):
+        if max_gaussians is not None:
+            max_gaussians = int(max_gaussians)
+            if max_gaussians <= 0:
+                raise ValueError("max_gaussians must be positive or None")
+
         grads = self.xyz_gradient_accum / self.denom
         grads[grads.isnan()] = 0.0
 
-        self.densify_and_clone(grads, max_grad, extent)
-        self.densify_and_split(grads, max_grad, extent)
+        clone_budget = None if max_gaussians is None else max(0, max_gaussians - self.get_xyz.shape[0])
+        self.densify_and_clone(grads, max_grad, extent, max_new_points=clone_budget)
+
+        # A split replaces one parent with N children, so it increases the model
+        # by N - 1 per selected parent (N is 2 in the current training recipe).
+        split_budget = None if max_gaussians is None else max(0, max_gaussians - self.get_xyz.shape[0])
+        self.densify_and_split(grads, max_grad, extent, max_new_points=split_budget)
 
         prune_mask = (self.get_opacity < min_opacity).squeeze()
         if max_screen_size:
@@ -418,6 +466,10 @@ class GaussianModel:
             big_points_ws = self.get_scaling.max(dim=1).values > 0.1 * extent
             prune_mask = torch.logical_or(torch.logical_or(prune_mask, big_points_vs), big_points_ws)
         self.prune_points(prune_mask)
+
+        # Also handles a model restored from a checkpoint that already exceeds
+        # the requested budget.
+        self.enforce_max_gaussians(max_gaussians)
 
         torch.cuda.empty_cache()
 

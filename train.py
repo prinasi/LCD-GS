@@ -48,6 +48,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
     if checkpoint:
         (model_params, first_iter) = torch.load(checkpoint)
         gaussians.restore(model_params, opt)
+    gaussians.enforce_max_gaussians(opt.max_gaussians)
 
     bg_color = [1, 1, 1] if dataset.white_background else [0, 0, 0]
     background = torch.tensor(bg_color, dtype=torch.float32, device="cuda")
@@ -94,10 +95,11 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
 
         image_hdr = render_pkg["render"]
         viewspace_point_tensor, visibility_filter, radii = render_pkg["viewspace_points"], render_pkg["visibility_filter"], render_pkg["radii"]
-        image_hdr = tonemap(image_hdr)
+        # image_hdr = tonemap(image_hdr)
 
         # Loss
-        gt_image_hdr = tonemap(viewpoint_cam.original_image.cuda())
+        # gt_image_hdr = tonemap(viewpoint_cam.original_image.cuda())
+        gt_image_hdr = viewpoint_cam.original_image.to("cuda")
 
         Ll1_hdr = l1_loss(image_hdr, gt_image_hdr, weighted_loss=False)
         loss = (1.0 - opt.lambda_dssim) * Ll1_hdr + opt.lambda_dssim * (1.0 - ssim(image_hdr, gt_image_hdr))
@@ -157,7 +159,9 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
 
                 if iteration > opt.densify_from_iter and iteration % opt.densification_interval == 0:
                     size_threshold = 20 if iteration > opt.opacity_reset_interval else None
-                    gaussians.densify_and_prune(opt.densify_grad_threshold, 0.005, scene.cameras_extent, size_threshold)
+                    gaussians.densify_and_prune(
+                        opt.densify_grad_threshold, 0.005, scene.cameras_extent, size_threshold,
+                        max_gaussians=opt.max_gaussians)
                 
                 if iteration % opt.opacity_reset_interval == 0 or (dataset.white_background and iteration == opt.densify_from_iter):
                     gaussians.reset_opacity()
@@ -179,11 +183,6 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
 
 def prepare_output_and_logger(args):    
     if not args.model_path:
-        # date_time = str(datetime.datetime.now())
-        # date_time = time2file_name(date_time)
-        # args.model_path = os.path.join("./output/", args.method, args.scene, date_time)
-        # args.model_path = os.path.join("./output/", args.method, args.scene)
-        # args.model_path = os.path.join("./output/real_exp", args.scene)
         raise ValueError("Output folder not specified. Please provide --model_path argument.")
         
     # Set up output folder

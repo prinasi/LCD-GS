@@ -5,7 +5,7 @@ set -euo pipefail
 # Only the synthetic and real scenes defined under config/ are accepted.
 
 CONFIG_ROOT="config"
-MODEL_PATH="output/abl/lcdgs-l2-nrm"
+MODEL_PATH="output/abl/lcdgs-wo-mu-law"
 MODEL_PATH_EXPLICIT=0
 SKIP_EXISTING=1
 PYTHON_BIN="${PYTHON:-python3}"

@@ -98,6 +98,10 @@ class OptimizationParams(ParamGroup):
         self.densify_from_iter = 500
         self.densify_until_iter = 15_000
         self.densify_grad_threshold = 0.0002
+        # A hard model-size budget.  It is enforced during densification, not
+        # merely reported, so HDR losses cannot grow the representation without
+        # bound.
+        self.max_gaussians = 1_500_000
         self.random_background = False
         
         self.luminance_lr = 0.05
