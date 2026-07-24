@@ -7,6 +7,7 @@ set -euo pipefail
 CONFIG_ROOT="config"
 MODEL_PATH="output/repr"
 MODEL_PATH_EXPLICIT=0
+SKIP_EXISTING=1
 PYTHON_BIN="${PYTHON:-python3}"
 
 usage() {
@@ -22,13 +23,15 @@ Examples:
   bash $0 all 0 --test_iterations 30000
 
 Options:
-  --model_path PATH    Exact output directory for one scene; output root for */all (default: output)
+  --model_path PATH    Exact output directory for one scene; output root for */all (default: output/repr)
+  --retrain            Train even when metrics_summary.json already exists
   --python PATH        Python executable (default: python3 or \$PYTHON)
   -h, --help           Show this help
 
 All remaining options are forwarded to train.py. For a single scene,
 --model_path is passed to train.py unchanged. For */all, results are written to
 <model_path>/<synthetic|real>/<scene>/metrics_summary.json.
+Completed scenes are skipped by default and still included in the summary.
 EOF
 }
 
@@ -61,6 +64,10 @@ while [[ $# -gt 0 ]]; do
             MODEL_PATH="$2"
             MODEL_PATH_EXPLICIT=1
             shift 2
+            ;;
+        --retrain)
+            SKIP_EXISTING=0
+            shift
             ;;
         --python)
             [[ $# -ge 2 ]] || die "Missing value for --python"
@@ -149,10 +156,14 @@ for index in "${!SCENES[@]}"; do
         model_path="$MODEL_PATH/$dataset/$scene"
     fi
 
-    echo "==> Training $dataset/$scene"
-    CUDA_VISIBLE_DEVICES="$GPU" "$PYTHON_BIN" train.py --config "$config_file" --model_path "$model_path" --eval --gpu_id "$GPU" "${TRAIN_ARGS[@]}"
-
     metrics_path="$model_path/metrics_summary.json"
+    if [[ "$SKIP_EXISTING" -eq 1 && -f "$metrics_path" ]]; then
+        echo "==> Skipping completed $dataset/$scene ($metrics_path exists)"
+    else
+        echo "==> Training $dataset/$scene"
+        CUDA_VISIBLE_DEVICES="$GPU" "$PYTHON_BIN" train.py --config "$config_file" --model_path "$model_path" --eval --gpu_id "$GPU" "${TRAIN_ARGS[@]}"
+    fi
+
     if [[ -f "$metrics_path" ]]; then
         "$PYTHON_BIN" - "$metrics_path" "$dataset" "$scene" "$model_path" >> "$SUMMARY_FILE" <<'PY'
 import json
@@ -175,6 +186,35 @@ PY
         echo "Warning: no metrics summary produced for $dataset/$scene" >&2
     fi
 done
+
+# Append unweighted per-scene means. Each metric excludes unavailable values.
+"$PYTHON_BIN" - "$SUMMARY_FILE" <<'PY'
+import math
+import sys
+
+summary_path = sys.argv[1]
+with open(summary_path, encoding="utf-8") as f:
+    rows = [line.rstrip("\n").split("\t") for line in f if line.strip()]
+
+header, data_rows = rows[0], rows[1:]
+mean_row = ["Mean", "all scenes"] + ["N/A"] * (len(header) - 2)
+for column in range(2, 9):
+    values = []
+    for row in data_rows:
+        try:
+            value = float(row[column])
+        except (IndexError, ValueError):
+            continue
+        if math.isfinite(value):
+            values.append(value)
+    if values:
+        precision = 0 if column == 8 else (1 if column == 6 else (2 if column in (5, 7) else 4))
+        mean_row[column] = f"{sum(values) / len(values):.{precision}f}"
+mean_row[-1] = f"{len(data_rows)} scene(s)"
+
+with open(summary_path, "a", encoding="utf-8") as f:
+    f.write("\t".join(mean_row) + "\n")
+PY
 
 echo
 if command -v column >/dev/null 2>&1; then

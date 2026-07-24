@@ -71,7 +71,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
     torch.cuda.reset_peak_memory_stats()
     training_start_time = time.perf_counter()
     evaluation_time_s = 0.0
-    progress_bar = tqdm(range(first_iter, opt.iterations), desc="Training progress")
+    progress_bar = tqdm(total=opt.iterations, initial=first_iter, desc="Training progress", dynamic_ncols=True)
     first_iter += 1
     for iteration in range(first_iter, opt.iterations + 1):        
         iter_start.record()
@@ -119,13 +119,18 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
                 except Exception:
                     pass
 
-            # Progress bar
+            # Keep ordinary training status on tqdm's single, continuously-updated line.
+            # Structured scalars are still available in TensorBoard; the logger is reserved
+            # for infrequent events such as evaluation, checkpoints, and model saves.
             ema_loss_for_log = 0.4 * loss.item() + 0.6 * ema_loss_for_log
             if iteration % 10 == 0:
-                progress_bar.set_postfix({"Loss": f"{ema_loss_for_log:.{7}f}", "Points": str(gaussians.get_xyz.shape[0])})
-                progress_bar.update(10)
-            if iteration == opt.iterations:
-                progress_bar.close()
+                progress_bar.set_postfix({
+                    "loss": f"{ema_loss_for_log:.7f}",
+                    "l1": f"{Ll1_hdr.item():.6f}",
+                    "points": str(gaussians.get_xyz.shape[0]),
+                    "iter_ms": f"{iter_start.elapsed_time(iter_end):.1f}",
+                })
+            progress_bar.update(1)
 
             # Log and save
             if iteration in testing_iterations:
@@ -166,6 +171,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
                 exp_logger.info("\n[ITER {}] Saving Checkpoint".format(iteration))
                 torch.save((gaussians.capture(), iteration), scene.model_path + "/chkpnt" + str(iteration) + ".pth")
 
+    progress_bar.close()
     if tb_writer is not None:
         tb_writer.flush()
         tb_writer.close()
@@ -288,10 +294,6 @@ def testing_report(exp_logger, iteration: int, scene: Scene, renderFunc, renderA
 
 def training_report(exp_logger, iteration, Ll1_hdr, loss, elapsed, testing_iterations, scene: Scene, renderFunc, renderArgs,
                     log_path, args, tb_writer=None, training_time_s=None, training_memory_peak_mib=None):
-    if exp_logger and (iteration == 0 or (iteration) % 100 == 0):
-        torch.cuda.empty_cache()
-        exp_logger.info(f"Iter:{iteration}, HDR L1 loss={Ll1_hdr.item():.4g}, Total loss={loss.item():.4g}, Time:{int(elapsed)}")
-
     if iteration in testing_iterations:
         torch.cuda.empty_cache()
         evaluation_time_s = testing_report(exp_logger, iteration, scene, renderFunc, renderArgs, log_path, args=args,
@@ -315,8 +317,8 @@ if __name__ == "__main__":
     parser.add_argument('--config', type=str, default='config/lego.yaml', help='Path to the configuration file')
     parser.add_argument("--load_path", type=str, default="", help="link to the pretrained model file")
     parser.add_argument("--test_only", action='store_true', default=False) 
-    parser.add_argument("--test_iterations", nargs="+", type=int, default=[7_000, 30_000])
-    parser.add_argument("--save_iterations", nargs="+", type=int, default=[7_000, 30_000])
+    parser.add_argument("--test_iterations", nargs="+", type=int, default=[30_000])
+    parser.add_argument("--save_iterations", nargs="+", type=int, default=[30_000])
     parser.add_argument("--quiet", action="store_true")
     parser.add_argument("--checkpoint_iterations", nargs="+", type=int, default=[])
     parser.add_argument("--start_checkpoint", type=str, default = None)
