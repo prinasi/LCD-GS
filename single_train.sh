@@ -5,17 +5,18 @@ set -euo pipefail
 # Only the synthetic and real scenes defined under config/ are accepted.
 
 CONFIG_ROOT="config"
-MODEL_PATH="output"
+MODEL_PATH="output/repr"
 MODEL_PATH_EXPLICIT=0
 PYTHON_BIN="${PYTHON:-python3}"
 
 usage() {
     cat <<EOF
 Usage:
-  bash $0 <synthetic|real>/<scene|all>|all|<synthetic-scene> <gpu_id> [options]
+  bash $0 <scene-or-target> [<scene-or-target> ...] <gpu_id> [options]
 
 Examples:
   bash $0 bear 0
+  bash $0 sofa sponza 3
   bash $0 synthetic/all 0 --model_path results/hdr3dgs
   bash $0 real/desk 1 --model_path /data/experiments/hdr3dgs/desk
   bash $0 all 0 --test_iterations 30000
@@ -36,11 +37,21 @@ die() {
     exit 1
 }
 
-[[ $# -ge 2 ]] || { usage >&2; exit 2; }
+if [[ $# -eq 1 && ( "$1" == -h || "$1" == --help ) ]]; then
+    usage
+    exit 0
+fi
 
-TARGET="$1"
-GPU="$2"
-shift 2
+# Positional arguments precede options. The last one is the GPU identifier;
+# every preceding positional argument is a scene/target.
+POSITIONAL_ARGS=()
+while [[ $# -gt 0 && "$1" != --* && "$1" != -h ]]; do
+    POSITIONAL_ARGS+=("$1")
+    shift
+done
+[[ ${#POSITIONAL_ARGS[@]} -ge 2 ]] || { usage >&2; exit 2; }
+GPU="${POSITIONAL_ARGS[-1]}"
+TARGETS=("${POSITIONAL_ARGS[@]:0:${#POSITIONAL_ARGS[@]}-1}")
 
 TRAIN_ARGS=()
 while [[ $# -gt 0 ]]; do
@@ -88,33 +99,35 @@ add_scene() {
     SCENES+=("$2")
 }
 
-case "$TARGET" in
-    all)
-        for scene in "${SYNTHETIC_SCENES[@]}"; do add_scene synthetic "$scene"; done
-        for scene in "${REAL_SCENES[@]}"; do add_scene real "$scene"; done
-        ;;
-    synthetic/all)
-        for scene in "${SYNTHETIC_SCENES[@]}"; do add_scene synthetic "$scene"; done
-        ;;
-    real/all)
-        for scene in "${REAL_SCENES[@]}"; do add_scene real "$scene"; done
-        ;;
-    synthetic/*|real/*)
-        dataset="${TARGET%%/*}"
-        scene="${TARGET#*/}"
-        [[ -n "$scene" && "$scene" != */* ]] || die "Invalid target: $TARGET"
-        if [[ "$dataset" == real ]]; then
-            [[ -f "$CONFIG_ROOT/real/$scene.yaml" ]] || die "No config for $TARGET"
-        else
-            [[ -f "$CONFIG_ROOT/$scene.yaml" ]] || die "No config for $TARGET"
-        fi
-        add_scene "$dataset" "$scene"
-        ;;
-    *)
-        [[ -f "$CONFIG_ROOT/$TARGET.yaml" ]] || die "Unknown synthetic scene '$TARGET'. Use synthetic/<scene>, real/<scene>, or all."
-        add_scene synthetic "$TARGET"
-        ;;
-esac
+for TARGET in "${TARGETS[@]}"; do
+    case "$TARGET" in
+        all)
+            for scene in "${SYNTHETIC_SCENES[@]}"; do add_scene synthetic "$scene"; done
+            for scene in "${REAL_SCENES[@]}"; do add_scene real "$scene"; done
+            ;;
+        synthetic/all)
+            for scene in "${SYNTHETIC_SCENES[@]}"; do add_scene synthetic "$scene"; done
+            ;;
+        real/all)
+            for scene in "${REAL_SCENES[@]}"; do add_scene real "$scene"; done
+            ;;
+        synthetic/*|real/*)
+            dataset="${TARGET%%/*}"
+            scene="${TARGET#*/}"
+            [[ -n "$scene" && "$scene" != */* ]] || die "Invalid target: $TARGET"
+            if [[ "$dataset" == real ]]; then
+                [[ -f "$CONFIG_ROOT/real/$scene.yaml" ]] || die "No config for $TARGET"
+            else
+                [[ -f "$CONFIG_ROOT/$scene.yaml" ]] || die "No config for $TARGET"
+            fi
+            add_scene "$dataset" "$scene"
+            ;;
+        *)
+            [[ -f "$CONFIG_ROOT/$TARGET.yaml" ]] || die "Unknown synthetic scene '$TARGET'. Use synthetic/<scene>, real/<scene>, or all."
+            add_scene synthetic "$TARGET"
+            ;;
+    esac
+done
 
 SUMMARY_FILE="$(mktemp "${TMPDIR:-/tmp}/hdr3dgs_metrics.XXXXXX")"
 trap 'rm -f "$SUMMARY_FILE"' EXIT
