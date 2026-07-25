@@ -149,8 +149,8 @@ class GaussianModel:
         self._rotation = nn.Parameter(rots.requires_grad_(True))
         self._opacity = nn.Parameter(opacities.requires_grad_(True))
         self.max_radii2D = torch.zeros((self.get_xyz.shape[0]), device="cuda")
-        self._lum = (torch.tensor(pcd.colors).float() @ torch.tensor([0.2126, 0.7152, 0.0722]).reshape(3, 1).float()).cuda()  # Luminance with shape (N, 1)
-        # self._lum = nn.Parameter(torch.zeros((fused_color.shape[0], 1), device="cuda", requires_grad=True))
+        # self._lum = (torch.tensor(pcd.colors).float() @ torch.tensor([0.2126, 0.7152, 0.0722]).reshape(3, 1).float()).cuda()  # Luminance with shape (N, 1)
+        self._lum = nn.Parameter(torch.zeros((fused_color.shape[0], 1), device="cuda", requires_grad=True))
 
     def training_setup(self, training_args):
         self.percent_dense = training_args.percent_dense
