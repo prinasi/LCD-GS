@@ -95,11 +95,11 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
 
         image_hdr = render_pkg["render"]
         viewspace_point_tensor, visibility_filter, radii = render_pkg["viewspace_points"], render_pkg["visibility_filter"], render_pkg["radii"]
-        # image_hdr = tonemap(image_hdr)
+        image_hdr = tonemap(image_hdr)
 
         # Loss
-        # gt_image_hdr = tonemap(viewpoint_cam.original_image.cuda())
-        gt_image_hdr = viewpoint_cam.original_image.to("cuda")
+        gt_image_hdr = tonemap(viewpoint_cam.original_image.cuda())
+        # gt_image_hdr = viewpoint_cam.original_image.to("cuda")
 
         Ll1_hdr = l1_loss(image_hdr, gt_image_hdr, weighted_loss=False)
         loss = (1.0 - opt.lambda_dssim) * Ll1_hdr + opt.lambda_dssim * (1.0 - ssim(image_hdr, gt_image_hdr))
