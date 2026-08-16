@@ -1,225 +1,191 @@
-&nbsp;
+# HDR-3DGS
 
-<div align="center">
+A research codebase for high dynamic range (HDR) novel view synthesis based on 3D Gaussian Splatting (3DGS), extended from [HDR-GS](https://arxiv.org/abs/2405.15125). It supports multiple Gaussian color representations (MLP color and LCD-GS luminance/chrominance decomposition), configurable luminance activation functions, and a unified training/evaluation pipeline that reports tonemapped PSNR/SSIM/LPIPS, rendering FPS, peak GPU memory, and training time.
 
-<p align="center"> <img src="fig/logo.png" width="110px"> </p>
+## Features
 
-[![PWC](https://img.shields.io/endpoint.svg?url=https://paperswithcode.com/badge/hdr-gs-efficient-high-dynamic-range-novel/novel-view-synthesis-on-hdr-gs)](https://paperswithcode.com/sota/novel-view-synthesis-on-hdr-gs?p=hdr-gs-efficient-high-dynamic-range-novel)
+- **HDR supervision**: scenes are trained against linear HDR (`.exr`) images; the loss is computed in mu-law tonemapped space (configurable via `use_tonemap_loss`).
+- **Two representations** (`--representation`):
+  - `3dgs` — MLP-based color field as in HDR-GS (alias: `mlp`).
+  - `lcdgs` — LCD-GS style decomposition into a luminance part plus color, which the activation is applied to (alias: `rgbl` / `lrgb`).
+- **Luminance activations** (`--activation`): `exp` (default), `softplus`, `relu`.
+- **Config-driven**: every scene is fully described by a YAML file under `config/`; command-line flags override config values.
+- **One-command pipeline**: `single_train.sh` trains, evaluates, benchmarks FPS, and prints a comparable per-scene metric table (including a mean row).
+- **Full metrics**: tonemapped PSNR/SSIM/LPIPS on the test split, FPS benchmark (warmup + repeated timing), peak training memory, training time, and primitive count, saved to `metrics_summary.json`.
+- **TensorBoard** logging of loss, number of gaussians, per-iteration time, learning rate, and evaluation metrics.
 
-[![arXiv](https://img.shields.io/badge/paper-arxiv-179bd3)](https://arxiv.org/abs/2405.15125)
-[![video](https://img.shields.io/badge/video-demo-yellow)](https://www.youtube.com/watch?v=wtU7Kcwe7ck)
-[![zhihu](https://img.shields.io/badge/知乎-解读-yellow)](https://zhuanlan.zhihu.com/p/10016024329)
-[![AK](https://img.shields.io/badge/media-AK-green)](https://x.com/_akhaliq/status/1794921228462923925?s=46)
-[![MrNeRF](https://img.shields.io/badge/media-MrNeRF-green)](https://x.com/janusch_patas/status/1794932286397489222?s=46)
+## Installation
 
+Requires an NVIDIA GPU with CUDA. We recommend [Conda](https://docs.conda.io/en/latest/miniconda.html):
 
+```sh
+# clone with submodules (diff-gaussian-rasterization, simple-knn, SIBR_viewers)
+git clone <repo-url> --recursive
+cd HDR-3DGS
 
-<h4>HDR-GS: Efficient High Dynamic Range Novel View Synthesis at 1000x Speed via Gaussian Splatting</h4> 
+# if submodules were not fetched at clone time
+git submodule update --init --recursive
 
-|                          *Scene Bathroom*                           |                          *Scene Chair*                           |                          *Scene Dog*               
-| :----------------------------------------------------------: | :----------------------------------------------------------: | :----------------------------------------------------------: |
-| <img src="./fig/bathroom.gif"  height=250 width=250> | <img src="./fig/chair.gif" width=250 height=250> | <img src="./fig/dog.gif" width=250 height=250> |
-
-|                          *Scene Bear*                           |                          *Scene Desk*                           |                          *Scene Sponza*               
-| :----------------------------------------------------------: | :----------------------------------------------------------: | :----------------------------------------------------------: |
-| <img src="./fig/bear.gif"  height=250 width=250> | <img src="./fig/desk.gif" width=250 height=250> | <img src="./fig/sponza.gif" width=250 height=250> |
-
-&nbsp;
-
-</div>
-
-
-
-
-### Introduction
-This is the official implementation of our NeurIPS 2024 paper "HDR-GS: Efficient High Dynamic Range Novel View Synthesis at 1000x Speed via Gaussian Splatting". We have run the SfM algorithm to recalibrate the data. If you find this repo useful, please give it a star ⭐ and consider citing our paper. Thank you.
-
-<img src="fig/pipeline.png" style="height:340px" />
-
-### News
-- **2024.12.01 :** We provide code for direct loading model to test and render spiral demo video. Welcome to have a try! 🤗
-- **2024.11.30 :** We set up a leaderboard on the [paper-with-code](https://paperswithcode.com/sota/novel-view-synthesis-on-hdr-gs) website! Welcome to submit your entry! 🏆
-- **2024.11.26 :** Code, recalibrated data following the opencv standard, and training logs have been released. Feel free to check and have a try! 🤗
-- **2024.07.01 :** Our HDR-GS has been accepted by NeurIPS 2024! Code will be released before the start date of the conference (2024.12.10). Stay tuned. 🚀
-- **2024.05.24 :** Our paper is on [arxiv](https://arxiv.org/abs/2405.15125) now. Code, data, and training logs will be released. Stay tuned. 💫
-
-### Performance
-
-<details close>
-<summary><b>Synthetic Datasets</b></summary>
-
-![results1](/fig/syn_table.png)
-
-![results2](/fig/syn_figure.png)
-
-</details>
-
-<details close>
-<summary><b>Real Datasets</b></summary>
-
-![results1](/fig/real_table.png)
-
-![results2](/fig/real_figure.png)
-
-</details>
-
-&nbsp;
-
-### Interactive Results
-|                          *Scene Bathroom*                           |                          *Scene Chair*                           |                          *Scene Diningroom*                           |
-| :----------------------------------------------------------: | :----------------------------------------------------------: | :----------------------------------------------------------: |
-| [<img src="/fig/compare_bathroom.png" height="250px"/>](https://imgsli.com/MzIzNTAw) | [<img src="/fig/compare_chair.png" height="250px"/>](https://imgsli.com/MzIzNTAx) | [<img src="/fig/compare_diningroom.png" height="250px"/>](https://imgsli.com/MzIzNTAy) |
-
-|                          *Scene Dog*                           |                          *Scene Sofa*                           |                          *Scene Sponza*                           |
-| :----------------------------------------------------------: | :----------------------------------------------------------: | :----------------------------------------------------------: |
-| [<img src="/fig/compare_dog.png" height="250px"/>](https://imgsli.com/MzIzNTA0) | [<img src="/fig/compare_sofa.png" height="250px"/>](https://imgsli.com/MzIzNTA1) | [<img src="/fig/compare_sponza.png" height="250px"/>](https://imgsli.com/MzIzNTA2) |
-
-
-&nbsp;
-
-## 1. Create Environment
-
-We recommend using [Conda](https://docs.conda.io/en/latest/miniconda.html) to set up the environment.
-
-``` sh
-# cloning our repo
-git clone https://github.com/caiyuanhao1998/HDR-GS --recursive
-
-
-SET DISTUTILS_USE_SDK=1 # Windows only
-
-# install the official environment of 3DGS
-cd HDR-GS
+# create the environment (pytorch 1.12.1 / python 3.7 / CUDA 11.6)
 conda env create --file environment.yml
 conda activate hdr_gs
 ```
 
+`SIBR_viewers` is only needed for the interactive SIBR viewer; it is not required for training or evaluation.
 
-&nbsp;
+## Dataset
 
-## 2. Prepare Dataset
+Data lives under `data_hdr/` in two categories:
 
-Download our recalibrated and reorganized datasets from [Google Drive](https://drive.google.com/file/d/1-9K8_iFwFH3SeTcRoaOTed-h9GBdRrrr/view?usp=sharing) or [Baidu Disk](https://pan.baidu.com/s/1wXxaTd9qwLUo2jVLO8jilg?pwd=cyh2) (code: `cyh2`). Then put the downloaded datasets into the folder `data_hdr/` as
+| Category | Config location | Scenes |
+| --- | --- | --- |
+| Synthetic | `config/<scene>.yaml` | `bathroom`, `bear`, `chair`, `desk`, `diningroom`, `dog`, `sofa`, `sponza` |
+| Real | `config/real/<scene>.yaml` | `box`, `computer`, `desk`, `plushtoy` |
+
+Each scene directory follows the COLMAP-based 3DGS layout:
 
 ```sh
-  |--data_hdr
-    |--synthetic
-      |--bathroom
-        |--exr
-          |--0.exr
-          |--1.exr
-          ...
-        |--images
-          |--0_0.png
-          |--0_1.png
-          ...
-        |--sparse
-          |--0
-            |--cameras.bin
-            |--images.bin
-            |--points3D.bin
-            |--points3D.ply  
-            |--project.ini
-      |--bear
-      ...
-    |--real
-      |--flower
-        |--input_images
-          |--000_0.jpg
-          |--000_1.jpg
-          ...
-        |--poses_bounds_exps.npy
-        |--sparse
-          |--0
-            |--cameras.bin
-            |--images.bin
-            |--points3D.bin
-            |--points3D.ply  
-            |--project.ini
-      |--computer
+data_hdr/
+  |--synthetic
+  |   |--bathroom
+  |   |   |--exr/          # HDR ground truth, one .exr per view (e.g. 0.exr)
+  |   |   |--images/       # LDR previews (e.g. 0_0.png) — for visualization
+  |   |   `--sparse/0/     # COLMAP: cameras.bin, images.bin, points3D.bin/.ply
+  |   ...
+  `--real
+      |--desk
+      |   |--exr/          # HDR ground truth
+      |   |--images/       # LDR previews
+      |   `--sparse/0/     # COLMAP reconstruction
       ...
 ```
 
-`Note:` The original datasets are collected by [HDR-NeRF](https://arxiv.org/abs/2111.14451). But the camera poses follow the normalized device coordinates, which are not suitable for 3DGS. Besides, HDR-NeRF does not provide the initial point clouds. So we use the Structure-from-Motion algorithm to recalibrate the camera poses and generate the initial point clouds. We also organize the datasets according to the description of HDR-NeRF, which is different from its official repo.
+The scene loader reads camera poses and the initial point cloud from `sparse/0/` and loads the HDR images from `exr/` (the `images/` folder is not used for supervision). If `points3D.ply` is missing it is generated automatically from `points3D.bin`. With `--eval`, the views are split into train/test by taking every `llffhold`-th view (LLFF convention) as the test set.
 
-&nbsp;
+## Usage
 
-## 3. Testing
-We write the code for directly loading the model to test and render spiral video. Please download our pre-trained weights `bathroom` from [Google Drive](https://drive.google.com/drive/folders/139XpnbMmDkY6eyAcqqqqersYPj8oLo3v?usp=sharing) or [Baidu Disk](https://pan.baidu.com/s/1VVUiC794FWJddZz1ZEio_A?pwd=cyh2) (code: `cyh2`) and then put it into the folder `pretrained_weights`.
-```shell
-# For synthetic scenes
-python3 train_synthetic.py --config config/bathroom.yaml --eval --gpu_id 0 --syn --load_path pretrained_weights/bathroom  --test_only
-```
-Besides, if you train a model with config: ```bathroom.yaml```, you will get a profile as:
+### 1. Train and evaluate (recommended)
+
+`single_train.sh` runs training, evaluation (PSNR/SSIM/LPIPS + FPS), and metric summarization, then prints a comparison table:
+
 ```sh
-  |--output
-    |--mlp
-      |--bathroom
-        |--exp-time
-          |--point_cloud
-            |interation_x
-              |--point_cloud.ply
-              |--tone_mapper.pth
-            ...
-          |--test_set_vis
-          |--videos
-          |--cameras.json
-          |--cfg_args
-          |--input.ply
-          |--log.txt
-```
-Then the ```--load_path``` should be ``` "output/mlp/bathroom/exp-time/point_cloud/interation_x"```
+# single scene on GPU 0
+bash single_train.sh bathroom 0
 
+# multiple scenes
+bash single_train.sh sofa sponza 3
 
+# whole categories / everything
+bash single_train.sh synthetic/all 0
+bash single_train.sh real/all 1
+bash single_train.sh all 0 --test_iterations 30000
 
-## 4. Training
-We provide training logs for your convenience to debug. Please download them from the [Google Drive](https://drive.google.com/drive/folders/1lI2nZ51pcW12xaiNFJjvoaHeuawj1dRt?usp=drive_link) or [Baidu Disk](https://pan.baidu.com/s/17iO_iOHyEyrmdZYgAGK7Sw?pwd=cyh2) (code: `cyh2`).
-
-
-You can run the `.sh` file by
-```shell
-# For synthetic scenes
-bash train_synthetic.sh
-
-# for real scenes
-bash train_real.sh
+# explicit output root
+bash single_train.sh real/desk 1 --model_path /data/experiments/hdr3dgs/desk
 ```
 
-Or you can directly train on specific scenes as
-```shell
-# For synthetic scenes
-python3 train_synthetic.py --config config/sponza.yaml --eval --gpu_id 0 --syn
+Positional arguments: one or more scene targets followed by the GPU id. Targets can be a plain synthetic scene name (`bear`), `synthetic/<scene>`, `real/<scene>`, `synthetic/all`, `real/all`, or `all`.
 
-python3 train_synthetic.py --config config/sofa.yaml --eval --gpu_id 0 --syn
+Useful options:
 
-python3 train_synthetic.py --config config/bear.yaml --eval --gpu_id 0 --syn
+| Option | Meaning |
+| --- | --- |
+| `--model_path PATH` | Exact output directory for one scene; output root for `*/all` targets (default: `output/abl/<representation>-<activation>`) |
+| `--retrain` | Train again even if `metrics_summary.json` already exists |
+| `--python PATH` | Python executable (default: `python3` or `$PYTHON`) |
+| `--fps_warmup N` | Warmup passes before FPS timing (default: 2) |
+| `--fps_repeats N` | Timed FPS repeats (default: 5) |
+| `--fps_views N` | Number of test views used for FPS timing (default: 8) |
+| `--skip_render_save` | Do not save full EXR test-set renders |
+| `--disable_tonemap_loss` | Train with the loss in linear space instead of tonemapped space |
 
-python3 train_synthetic.py --config config/chair.yaml --eval --gpu_id 0 --syn
+All remaining options are forwarded to `train.py` (e.g. `--representation lcdgs --activation exp`). For `*/all` targets, results are written to `<model_path>/<synthetic|real>/<scene>/metrics_summary.json`; scenes with a complete summary are skipped by default and still included in the table.
 
-python3 train_synthetic.py --config config/desk.yaml --eval --gpu_id 0 --syn
+### 2. Train only
 
-python3 train_synthetic.py --config config/diningroom.yaml --eval --gpu_id 0 --syn
-
-python3 train_synthetic.py --config config/dog.yaml --eval --gpu_id 0 --syn
-
-python3 train_synthetic.py --config config/bathroom.yaml --eval --gpu_id 0 --syn
-
-# for real scenes
-python3 train_real.py --config config/flower.yaml --eval --gpu_id 0
-
-python3 train_real.py --config config/computer.yaml --eval --gpu_id 0
-
-python3 train_real.py --config config/box.yaml --eval --gpu_id 0
-
-python3 train_real.py --config config/luckycat.yaml --eval --gpu_id 0
-```
-
-
-
-&nbsp;
-
-## 4. Citation
 ```sh
+python3 train.py --config config/bathroom.yaml --model_path output/bathroom --eval --test_iterations -1 --gpu_id 0
+
+# synthetic vs. real only differ in the config path
+python3 train.py --config config/real/desk.yaml --model_path output/desk --eval --test_iterations -1 --gpu_id 0
+
+# representation / activation switches
+python3 train.py --config config/bathroom.yaml --model_path output/bathroom_lcdgs --representation lcdgs --activation softplus
+```
+
+Key arguments: `--config` (YAML path), `--model_path` (output dir, required), `--eval` (hold out a test split), `--test_iterations`, `--save_iterations`, `--load_path` (resume/pretrained), `--gpu_id`, `--use_tonemap_loss {True,False}`, `--representation`, `--activation`.
+
+### 3. Evaluate a trained model
+
+```sh
+python3 eval_fps.py --config config/bathroom.yaml --model_path output/bathroom --iteration -1 \
+    --fps_warmup 2 --fps_repeats 5 --fps_views 8
+```
+
+Writes tonemapped metrics (PSNR/SSIM/LPIPS), FPS benchmarks, EXR test renders under `test_set_vis/`, and updates `metrics_summary.json`.
+
+### 4. Render images (no metrics)
+
+```sh
+python3 render.py --model_path output/bathroom --iteration -1
+```
+
+Saves PNG renders and ground truth to `<model_path>/<train|test>/ours_<iteration>/{renders,gt}/`. Pass `--skip_train` / `--skip_test` to render only one split.
+
+### 5. Print and export metrics
+
+```sh
+python3 metrics.py --model_paths output/bathroom output/abl/lcdgs-exp
+```
+
+Reads `metrics_summary.json` for each model directory, prints a summary, and writes `results.json`.
+
+## Output structure
+
+Training with `--model_path output/bathroom` produces:
+
+```sh
+output/bathroom/
+  |--cfg_args                  # arguments used for this run
+  |--log.txt                   # training log
+  |--events.out.tfevents.*     # TensorBoard events (tensorboard --logdir output/bathroom)
+  |--point_cloud/
+  |   `--iteration_30000/
+  |       `--point_cloud.ply   # trained gaussians
+  |--input.ply                 # initial point cloud (copied at first run)
+  |--cameras.json              # camera parameters (written at first run)
+  |--test_set_vis/
+  |   `--30000/*.exr           # HDR test renders, saved during eval
+  |--metrics_summary.json      # PSNR/SSIM/LPIPS, FPS, memory, time, primitives
+  |--results.json              # copy of the summary (written by metrics.py)
+  |--test/ours_30000/          # PNG renders + gt (render.py)
+  `--train/ours_30000/
+```
+
+## Configuration
+
+Scene configs are YAML files whose keys override the built-in defaults (`arguments/__init__.py`). Key fields:
+
+```yaml
+scene: bathroom
+source_path: data_hdr/synthetic/bathroom   # dataset root
+method: mlp                                # representation hint (mlp -> 3dgs, rgbl -> lcdgs)
+
+iterations: 30_000
+densify_from_iter: 600
+densify_until_iter: 15_000
+densify_grad_threshold: 0.00016
+lambda_dssim: 0.2
+random_background: False
+```
+
+The full set of tunable parameters (learning rates, densification, max gaussians, `use_tonemap_loss`, `llffhold`, `max_radiance`, ...) is defined in `arguments/__init__.py` (`ModelParams`, `OptimizationParams`, `PipelineParams`); every parameter can also be set on the command line, which takes precedence over the config file.
+
+## Acknowledgement and Citation
+
+This repository is built on top of [HDR-GS](https://arxiv.org/abs/2405.15125) and [3D Gaussian Splatting](https://github.com/graphdeco-inria/gaussian-splatting), and experiments with the LCD-GS representation. If you use this code, please cite HDR-GS:
+
+```bibtex
 @inproceedings{hdr_gs,
   title={HDR-GS: Efficient High Dynamic Range Novel View Synthesis at 1000x Speed via Gaussian Splatting},
   author={Yuanhao Cai and Zihao Xiao and Yixun Liang and Minghan Qin and Yulun Zhang and Xiaokang Yang and Yaoyao Liu and Alan Yuille},
