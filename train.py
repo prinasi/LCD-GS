@@ -151,18 +151,6 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
             progress_bar.update(1)
 
             # Log and save
-            if iteration in testing_iterations:
-                # Finish queued training work before taking wall-clock and memory snapshots.
-                torch.cuda.synchronize()
-                training_time_s = time.perf_counter() - training_start_time - evaluation_time_s
-                training_memory_peak_mib = float(torch.cuda.max_memory_allocated() / (1024 ** 2))
-            else:
-                training_time_s = None
-                training_memory_peak_mib = None
-            evaluation_time_s += training_report(
-                exp_logger, iteration, Ll1_hdr, loss, iter_start.elapsed_time(iter_end), testing_iterations,
-                scene, render, (pipe, background), log_path, args=dataset, tb_writer=tb_writer,
-                training_time_s=training_time_s, training_memory_peak_mib=training_memory_peak_mib)
             if (iteration in saving_iterations):
                 exp_logger.info("\n[ITER {}] Saving Gaussians".format(iteration))
                 scene.save(iteration)
@@ -192,7 +180,31 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
                 torch.save((gaussians.capture(), iteration), scene.model_path + "/chkpnt" + str(iteration) + ".pth")
 
     progress_bar.close()
+
+    torch.cuda.synchronize()
+    training_time_s = time.perf_counter() - training_start_time - evaluation_time_s
+    training_memory_peak_mib = float(torch.cuda.max_memory_allocated() / (1024 ** 2))
+    metrics = {
+        "scene": dataset.scene,
+        "iteration": int(opt.iterations),
+        "representation": dataset.representation,
+        "activation": dataset.activation,
+        "training_time_s": float(training_time_s),
+        "training_memory_peak_mib": training_memory_peak_mib,
+        "primitives": int(scene.gaussians.get_xyz.shape[0]),
+    }
+    summary_path = write_metrics_summary(log_path, metrics)
+    exp_logger.info(
+        "[FINAL] Training summary: Memory {:.1f} MiB, Training Time {:.2f} s, Primitives {} (saved to {})".format(
+            metrics["training_memory_peak_mib"],
+            metrics["training_time_s"],
+            metrics["primitives"],
+            summary_path,
+        )
+    )
     if tb_writer is not None:
+        tb_writer.add_scalar("train/memory_peak_mib", float(metrics["training_memory_peak_mib"]), opt.iterations)
+        tb_writer.add_scalar("train/time_total_s", float(metrics["training_time_s"]), opt.iterations)
         tb_writer.flush()
         tb_writer.close()
 
@@ -211,35 +223,6 @@ def prepare_output_and_logger(args):
     exp_logger = gen_log(args.model_path)
     log_path = args.model_path
     return exp_logger, log_path
-
-
-def training_report(exp_logger, iteration, Ll1_hdr, loss, elapsed, testing_iterations, scene: Scene, renderFunc, renderArgs,
-                    log_path, args, tb_writer=None, training_time_s=None, training_memory_peak_mib=None):
-    if iteration in testing_iterations:
-        metrics = {
-            "scene": args.scene,
-            "iteration": int(iteration),
-            "representation": args.representation,
-            "activation": args.activation,
-            "training_time_s": float(training_time_s) if training_time_s is not None else None,
-            "training_memory_peak_mib": training_memory_peak_mib,
-            "primitives": int(scene.gaussians.get_xyz.shape[0]),
-        }
-        summary_path = write_metrics_summary(log_path, metrics)
-        exp_logger.info(
-            "[ITER {}] Training summary: Memory {:.1f} MiB, Training Time {}, Primitives {} (saved to {})".format(
-                iteration,
-                metrics["training_memory_peak_mib"],
-                "N/A" if metrics["training_time_s"] is None else "{:.2f} s".format(metrics["training_time_s"]),
-                metrics["primitives"],
-                summary_path,
-            )
-        )
-        if tb_writer is not None:
-            tb_writer.add_scalar("train/memory_peak_mib", float(metrics["training_memory_peak_mib"]), iteration)
-            if metrics["training_time_s"] is not None:
-                tb_writer.add_scalar("train/time_total_s", float(metrics["training_time_s"]), iteration)
-    return 0.0
 
 
 if __name__ == "__main__":
