@@ -21,7 +21,15 @@ from utils.general_utils import safe_state, gen_log
 from tqdm import tqdm
 from utils.image_utils import psnr
 from argparse import ArgumentParser, Namespace
-from arguments import ModelParams, PipelineParams, OptimizationParams
+from arguments import (
+    ModelParams,
+    PipelineParams,
+    OptimizationParams,
+    apply_config_overrides,
+    cli_override_keys,
+    resolve_activation,
+    resolve_representation,
+)
 import yaml
 import time
 import json
@@ -42,7 +50,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
     exp_logger.info("Training parameters: {}".format(vars(opt)))
     exp_logger.info("Pipeline parameters: {}".format(vars(pipe)))
 
-    gaussians = GaussianModel(dataset.sh_degree)
+    gaussians = GaussianModel(dataset.sh_degree, representation=dataset.representation, activation=dataset.activation)
     scene = Scene(dataset, gaussians, exp_logger, load_path=args.load_path)   
     gaussians.training_setup(opt)
     if checkpoint:
@@ -322,7 +330,9 @@ if __name__ == "__main__":
     parser.add_argument("--checkpoint_iterations", nargs="+", type=int, default=[])
     parser.add_argument("--start_checkpoint", type=str, default = None)
     parser.add_argument("--gpu_id", default="7", help="gpu to use")
-    args = parser.parse_args(sys.argv[1:])
+    raw_argv = sys.argv[1:]
+    override_keys = cli_override_keys(raw_argv)
+    args = parser.parse_args(raw_argv)
     args.save_iterations.append(args.iterations)
     
     os.environ["CUDA_DEVICE_ORDER"] = 'PCI_BUS_ID'
@@ -338,9 +348,11 @@ if __name__ == "__main__":
     with open(args.config, 'r') as f:
         config = yaml.safe_load(f)
 
-    # override hyper-parameters
-    for key, value in config.items():
-        setattr(args, key, value)
+    # override hyper-parameters while preserving explicit CLI overrides
+    args = apply_config_overrides(args, config, override_keys)
+    args.representation = resolve_representation(args)
+    args.activation = resolve_activation(args)
+    print(f"Using representation={args.representation}, activation={args.activation}")
 
     training(lp.extract(args), op.extract(args), pp.extract(args), args.test_iterations, args.save_iterations, args.checkpoint_iterations, args.start_checkpoint, args.debug_from)
 

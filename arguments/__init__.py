@@ -14,6 +14,74 @@ import sys
 import os
 
 
+def _normalize_token(value):
+    return value.lower().replace("_", "").replace("-", "")
+
+
+def normalize_representation(value):
+    if value is None:
+        return None
+    normalized = _normalize_token(value)
+    aliases = {
+        "3dgs": "3dgs",
+        "mlp": "3dgs",
+        "lcdgs": "lcdgs",
+        "rgbl": "lcdgs",
+        "lrgb": "lcdgs",
+    }
+    if normalized not in aliases:
+        raise ValueError(f"Unknown representation '{value}'. Expected one of: 3dgs, lcdgs")
+    return aliases[normalized]
+
+
+def normalize_activation(value):
+    if value is None:
+        return None
+    normalized = _normalize_token(value)
+    aliases = {
+        "exp": "exp",
+        "softplus": "softplus",
+        "relu": "relu",
+    }
+    if normalized not in aliases:
+        raise ValueError(f"Unknown activation '{value}'. Expected one of: exp, softplus, relu")
+    return aliases[normalized]
+
+
+def cli_override_keys(argv):
+    overrides = set()
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        if token == "--":
+            break
+        if token.startswith("--") and len(token) > 2:
+            key = token[2:].split("=", 1)[0].replace("-", "_")
+            overrides.add(key)
+        index += 1
+    return overrides
+
+
+def apply_config_overrides(args, config, overrides):
+    for key, value in config.items():
+        if key not in overrides:
+            setattr(args, key, value)
+    return args
+
+
+def resolve_representation(args):
+    explicit = normalize_representation(getattr(args, "representation", None))
+    if explicit is not None:
+        return explicit
+    configured = normalize_representation(getattr(args, "method", None))
+    return configured if configured is not None else "lcdgs"
+
+
+def resolve_activation(args):
+    explicit = normalize_activation(getattr(args, "activation", None))
+    return explicit if explicit is not None else "exp"
+
+
 class GroupParams:
     pass
 
@@ -63,6 +131,8 @@ class ModelParams(ParamGroup):
 
         self.render_video = True
         self.method = 'lrgb'
+        self.representation = None
+        self.activation = None
         self.max_radiance = 1.0
         super().__init__(parser, "Loading Parameters", sentinel)
 

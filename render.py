@@ -18,8 +18,8 @@ from gaussian_renderer import render
 import torchvision
 from utils.general_utils import safe_state
 from argparse import ArgumentParser
-from arguments import ModelParams, PipelineParams, get_combined_args
-from gaussian_renderer import GaussianModel
+from arguments import ModelParams, PipelineParams, get_combined_args, resolve_activation, resolve_representation
+from scene import GaussianModel
 
 def render_set(model_path, name, iteration, views, gaussians, pipeline, background):
     # gt 和渲染的 projection 的存放路径
@@ -42,7 +42,7 @@ def render_sets(dataset : ModelParams, iteration : int, pipeline : PipelineParam
     with torch.no_grad():
 
         # 实例化模型并加载数据集
-        gaussians = GaussianModel(dataset.sh_degree)
+        gaussians = GaussianModel(dataset.sh_degree, representation=dataset.representation, activation=dataset.activation)
         scene = Scene(dataset, gaussians, load_iteration=iteration, shuffle=False)
 
         # 设置背景颜色
@@ -66,7 +66,10 @@ if __name__ == "__main__":
     parser.add_argument("--skip_test", action="store_true")
     parser.add_argument("--quiet", action="store_true")
     args = get_combined_args(parser)
+    args.representation = resolve_representation(args)
+    args.activation = resolve_activation(args)
     print("Rendering " + args.model_path)
+    print(f"Using representation={args.representation}, activation={args.activation}")
 
     # Initialize system state (RNG)
     safe_state(args.quiet)

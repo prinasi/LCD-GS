@@ -16,13 +16,14 @@ from scene.dataset_readers import readColmapSceneInfo
 from scene.gaussian_model import GaussianModel
 from arguments import ModelParams
 from utils.camera_utils import cameraList_from_camInfos, camera_to_JSON
+from utils.system_utils import searchForMaxIteration
 
 
 class Scene:
 
     gaussians : GaussianModel
 
-    def __init__(self, args: ModelParams, gaussians: GaussianModel, exp_logger, load_path="", shuffle=True):
+    def __init__(self, args: ModelParams, gaussians: GaussianModel, exp_logger=None, load_path="", load_iteration=None, shuffle=True):
         self.model_path = args.model_path
         self.loaded_iter = None
         self.gaussians = gaussians
@@ -32,6 +33,12 @@ class Scene:
             scene_info = readColmapSceneInfo(args.source_path, args.eval, args.llffhold)
         else:
             assert False, "Could not recognize scene type!"
+
+        if load_iteration is not None:
+            if load_iteration == -1:
+                self.loaded_iter = searchForMaxIteration(os.path.join(self.model_path, "point_cloud"))
+            else:
+                self.loaded_iter = load_iteration
 
         if not self.loaded_iter:
             with open(scene_info.ply_path, 'rb') as src_file, open(os.path.join(self.model_path, "input.ply") , 'wb') as dest_file:
@@ -62,6 +69,10 @@ class Scene:
         if load_path != "":
             self.gaussians.load_ply(os.path.join(load_path, "point_cloud.ply"))
             print("Loading trained model at {}".format(load_path))
+        elif self.loaded_iter is not None:
+            point_cloud_path = os.path.join(self.model_path, "point_cloud", "iteration_{}".format(self.loaded_iter), "point_cloud.ply")
+            self.gaussians.load_ply(point_cloud_path)
+            print("Loading trained model at iteration {}".format(self.loaded_iter))
         else:
             self.gaussians.create_from_pcd(scene_info.point_cloud, self.cameras_extent)
 
