@@ -51,7 +51,20 @@ C4 = [
     0.47308734787878004,
     -1.7701307697799304,
     0.6258357354491761,
-]   
+]
+C5 = [
+    -0.6563820568401703,
+    8.302649259524165,
+    -0.48923829943525027,
+    4.793536784973324,
+    -0.45294665119569705,
+    0.11695032245342363,
+    -0.452946651195697,
+    2.396768392486661,
+    -0.4892382994352504,
+    2.0756623148810425,
+    -0.6563820568401701,
+]
 
 
 def eval_sh(deg, sh, dirs):
@@ -61,13 +74,13 @@ def eval_sh(deg, sh, dirs):
     Works with torch/np/jnp.
     ... Can be 0 or more batch dimensions.
     Args:
-        deg: int SH deg. Currently, 0-3 supported
+        deg: int SH deg. Currently, 0-5 supported
         sh: jnp.ndarray SH coeffs [..., C, (deg + 1) ** 2]
         dirs: jnp.ndarray unit directions [..., 3]
     Returns:
         [..., C]
     """
-    assert deg <= 4 and deg >= 0
+    assert deg <= 5 and deg >= 0
     coeff = (deg + 1) ** 2
     assert sh.shape[-1] >= coeff
 
@@ -109,6 +122,20 @@ def eval_sh(deg, sh, dirs):
                             C4[6] * (xx - yy) * (7 * zz - 1) * sh[..., 22] +
                             C4[7] * xz * (xx - 3 * yy) * sh[..., 23] +
                             C4[8] * (xx * (xx - 3 * yy) - yy * (3 * xx - yy)) * sh[..., 24])
+
+                if deg > 4:
+                    result = (result +
+                            C5[0] * y * (5 * xx * xx - 10 * xx * yy + yy * yy) * sh[..., 25] +
+                            C5[1] * x * y * z * (xx - yy) * sh[..., 26] +
+                            C5[2] * y * (3 * xx - yy) * (9 * zz - 1) * sh[..., 27] +
+                            C5[3] * x * y * z * (3 * zz - 1) * sh[..., 28] +
+                            C5[4] * y * (21 * zz * zz - 14 * zz + 1) * sh[..., 29] +
+                            C5[5] * (63 * z * zz * zz - 70 * zz * z + 15 * z) * sh[..., 30] +
+                            C5[6] * x * (21 * zz * zz - 14 * zz + 1) * sh[..., 31] +
+                            C5[7] * (xx - yy) * z * (3 * zz - 1) * sh[..., 32] +
+                            C5[8] * x * (xx - 3 * yy) * (9 * zz - 1) * sh[..., 33] +
+                            C5[9] * z * (xx * xx - 6 * xx * yy + yy * yy) * sh[..., 34] +
+                            C5[10] * x * (xx * xx - 10 * xx * yy + 5 * yy * yy) * sh[..., 35])
     return result
 
 def RGB2SH(rgb):
