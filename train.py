@@ -39,6 +39,18 @@ def tonemap(x: torch.Tensor, mu: float = 5000.0) -> torch.Tensor:
     return torch.log1p(x * mu) / torch.log1p(torch.tensor(mu, device=x.device))
 
 
+def parse_bool(value):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        lowered = value.lower()
+        if lowered in {"1", "true", "yes", "on"}:
+            return True
+        if lowered in {"0", "false", "no", "off"}:
+            return False
+    raise ValueError(f"Expected boolean value, got {value!r}")
+
+
 def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoint_iterations, checkpoint, debug_from: int):
     first_iter = 0
     exp_logger, log_path = prepare_output_and_logger(dataset)
@@ -48,8 +60,9 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
     exp_logger.info("Training parameters: {}".format(vars(opt)))
     exp_logger.info("Pipeline parameters: {}".format(vars(pipe)))
 
+    opt.use_tonemap_loss = parse_bool(opt.use_tonemap_loss)
     gaussians = GaussianModel(dataset.sh_degree, representation=dataset.representation, activation=dataset.activation)
-    scene = Scene(dataset, gaussians, exp_logger, load_path=args.load_path)   
+    scene = Scene(dataset, gaussians, exp_logger, load_path=args.load_path)
     gaussians.training_setup(opt)
     if checkpoint:
         (model_params, first_iter) = torch.load(checkpoint)
@@ -110,11 +123,10 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
         viewspace_point_tensor, visibility_filter, radii = render_pkg["viewspace_points"], render_pkg["visibility_filter"], render_pkg["radii"]
 
         # Loss
-        if dataset.representation == "lcdgs":
+        gt_image_hdr = viewpoint_cam.original_image.to("cuda")
+        if opt.use_tonemap_loss:
             image_hdr = tonemap(image_hdr)
-            gt_image_hdr = tonemap(viewpoint_cam.original_image.cuda())
-        else:
-            gt_image_hdr = viewpoint_cam.original_image.to("cuda")
+            gt_image_hdr = tonemap(gt_image_hdr)
 
         Ll1_hdr = l1_loss(image_hdr, gt_image_hdr, weighted_loss=False)
         loss = (1.0 - opt.lambda_dssim) * Ll1_hdr + opt.lambda_dssim * (1.0 - ssim(image_hdr, gt_image_hdr))

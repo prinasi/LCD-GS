@@ -36,6 +36,8 @@ Options:
   --fps_repeats N      Timed FPS repeats for averaging (default: 5)
   --fps_views N        Number of test views used for FPS timing (default: 8)
   --skip_render_save   Do not save full EXR test-set renders during eval_fps.py
+  --disable_tonemap_loss
+                       Train loss in linear space instead of tonemapped space
   -h, --help           Show this help
 
 All remaining options are forwarded to train.py. For a single scene,
@@ -126,6 +128,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --skip_render_save)
             SKIP_RENDER_SAVE=1
+            shift
+            ;;
+        --disable_tonemap_loss)
+            TRAIN_ARGS+=(--use_tonemap_loss False)
             shift
             ;;
         -h|--help)

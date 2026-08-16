@@ -99,12 +99,12 @@ class ParamGroup:
             arg_type = str if value is None else t
             if shorthand:
                 if t == bool:
-                    group.add_argument("--" + key, ("-" + key[0:1]), default=value, action="store_true")
+                    group.add_argument("--" + key, ("-" + key[0:1]), default=value, type=str)
                 else:
                     group.add_argument("--" + key, ("-" + key[0:1]), default=value, type=arg_type)
             else:
                 if t == bool:
-                    group.add_argument("--" + key, default=value, action="store_true")
+                    group.add_argument("--" + key, default=value, type=str)
                 else:
                     group.add_argument("--" + key, default=value, type=arg_type)
 
@@ -174,7 +174,8 @@ class OptimizationParams(ParamGroup):
         # bound.
         self.max_gaussians = 1_500_000
         self.random_background = False
-        
+        self.use_tonemap_loss = True
+
         self.luminance_lr = 0.05
         super().__init__(parser, "Optimization Parameters")
 
