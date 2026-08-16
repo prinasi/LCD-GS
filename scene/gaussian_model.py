@@ -161,6 +161,15 @@ class GaussianModel:
         if self.active_sh_degree < self.max_sh_degree:
             self.active_sh_degree += 1
 
+    def _initial_luminance_value(self):
+        if self.activation_name == "exp":
+            return 0.0
+        if self.activation_name == "softplus":
+            return float(torch.log(torch.expm1(torch.tensor(1.0))).item())
+        if self.activation_name == "relu":
+            return 1.0
+        raise ValueError(f"Unsupported activation '{self.activation_name}'")
+
     def create_from_pcd(self, pcd : BasicPointCloud, spatial_lr_scale : float, W = 256):
         self.spatial_lr_scale = spatial_lr_scale
         fused_point_cloud = torch.tensor(np.asarray(pcd.points)).float().cuda()
@@ -186,7 +195,8 @@ class GaussianModel:
         self._opacity = nn.Parameter(opacities.requires_grad_(True))
         self.max_radii2D = torch.zeros((self.get_xyz.shape[0]), device="cuda")
         if self.uses_luminance:
-            self._lum = nn.Parameter(torch.zeros((fused_color.shape[0], 1), device="cuda", requires_grad=True))
+            lum_init = self._initial_luminance_value()
+            self._lum = nn.Parameter(torch.full((fused_color.shape[0], 1), lum_init, device="cuda").requires_grad_(True))
         else:
             self._lum = torch.zeros((fused_color.shape[0], 1), device="cuda")
 
