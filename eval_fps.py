@@ -124,8 +124,6 @@ def evaluate_scene(dataset, pipeline, iteration, skip_render_save, fps_warmup, f
             "fps_num_views": int(total_frames),
             "fps_warmup_passes": int(max(fps_warmup, 0)),
             "render_time_s": float(avg_render_time),
-            "training_time_s": None,
-            "training_memory_peak_mib": None,
             "primitives": int(scene.gaussians.get_xyz.shape[0]),
         }
         summary_path = write_metrics_summary(dataset.model_path, metrics)

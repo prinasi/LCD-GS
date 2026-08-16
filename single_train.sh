@@ -234,12 +234,47 @@ for index in "${!SCENES[@]}"; do
     fi
 
     metrics_path="$model_path/metrics_summary.json"
-    if [[ "$SKIP_EXISTING" -eq 1 && -f "$metrics_path" ]]; then
-        echo "==> Skipping completed $dataset/$scene ($metrics_path exists)"
-    else
+    point_cloud_dir="$model_path/point_cloud"
+    latest_point_cloud=""
+    if [[ -d "$point_cloud_dir" ]]; then
+        latest_point_cloud="$(find "$point_cloud_dir" -mindepth 1 -maxdepth 1 -type d -name 'iteration_*' | sort | tail -n 1)"
+    fi
+
+    need_train=1
+    need_eval=1
+    if [[ -f "$metrics_path" ]]; then
+        if [[ "$SKIP_EXISTING" -eq 1 ]]; then
+            if "$PYTHON_BIN" - "$metrics_path" <<'PY'
+import json
+import sys
+with open(sys.argv[1], encoding='utf-8') as f:
+    metrics = json.load(f)
+required = ["psnr", "ssim", "lpips", "fps"]
+sys.exit(0 if all(metrics.get(key) is not None for key in required) else 1)
+PY
+            then
+                echo "==> Skipping completed $dataset/$scene ($metrics_path has training and eval metrics)"
+                need_train=0
+                need_eval=0
+            else
+                echo "==> Reusing trained model for $dataset/$scene and completing missing evaluation metrics"
+                need_train=0
+                need_eval=1
+            fi
+        fi
+    elif [[ -n "$latest_point_cloud" ]]; then
+        echo "==> Reusing existing trained point cloud for $dataset/$scene from $(basename "$latest_point_cloud")"
+        need_train=0
+        need_eval=1
+    fi
+
+    if [[ "$need_train" -eq 1 ]]; then
         echo "==> Training $dataset/$scene"
         CUDA_VISIBLE_DEVICES="$GPU" "$PYTHON_BIN" train.py --config "$config_file" --model_path "$model_path" --eval --test_iterations -1 --gpu_id "$GPU" "${TRAIN_ARGS[@]}"
+        need_eval=1
+    fi
 
+    if [[ "$need_eval" -eq 1 ]]; then
         echo "==> Evaluating $dataset/$scene"
         EVAL_ARGS=(
             --config "$config_file"
