@@ -15,11 +15,9 @@ from random import randint
 from utils.loss_utils import l1_loss, ssim
 from gaussian_renderer import render
 import sys
-from lpipsPyTorch import lpips
 from scene import Scene, GaussianModel
 from utils.general_utils import safe_state, gen_log
 from tqdm import tqdm
-from utils.image_utils import psnr
 from argparse import ArgumentParser, Namespace
 from arguments import (
     ModelParams,
@@ -32,9 +30,9 @@ from arguments import (
 )
 import yaml
 import time
-import json
 import pyexr
 from torch.utils.tensorboard import SummaryWriter
+from utils.metrics_utils import write_metrics_summary
 
 def tonemap(x: torch.Tensor, mu: float = 5000.0) -> torch.Tensor:
     assert torch.all(x >= 0), "Input to tonemap must be non-negative"
@@ -103,11 +101,13 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
 
         image_hdr = render_pkg["render"]
         viewspace_point_tensor, visibility_filter, radii = render_pkg["viewspace_points"], render_pkg["visibility_filter"], render_pkg["radii"]
-        image_hdr = tonemap(image_hdr)
 
         # Loss
-        gt_image_hdr = tonemap(viewpoint_cam.original_image.cuda())
-        # gt_image_hdr = viewpoint_cam.original_image.to("cuda")
+        if dataset.representation == "lcdgs":
+            image_hdr = tonemap(image_hdr)
+            gt_image_hdr = tonemap(viewpoint_cam.original_image.cuda())
+        else:
+            gt_image_hdr = viewpoint_cam.original_image.to("cuda")
 
         Ll1_hdr = l1_loss(image_hdr, gt_image_hdr, weighted_loss=False)
         loss = (1.0 - opt.lambda_dssim) * Ll1_hdr + opt.lambda_dssim * (1.0 - ssim(image_hdr, gt_image_hdr))
@@ -205,109 +205,32 @@ def prepare_output_and_logger(args):
     return exp_logger, log_path
 
 
-def write_metrics_summary(log_path, metrics):
-    """Persist the latest machine-readable scene metrics for batch scripts."""
-    summary_path = os.path.join(log_path, "metrics_summary.json")
-    with open(summary_path, "w") as summary_file:
-        json.dump(metrics, summary_file, indent=2, sort_keys=True)
-        summary_file.write("\n")
-    return summary_path
-
-
-def testing_report(exp_logger, iteration: int, scene: Scene, renderFunc, renderArgs, log_path: str, args,
-                   tb_writer=None, training_time_s=None, training_memory_peak_mib=None):
-    evaluation_start_time = time.perf_counter()
-    validation_configs = ({'name': 'test', 'cameras': scene.getTestCameras()},
-                          # {'name': 'train', 'cameras': scene.getTrainCameras()}
-                            )
-    for config in validation_configs:
-        if config['cameras'] and len(config['cameras']) > 0:
-            psnr_test_hdr = 0.0
-            ssim_test_hdr = 0.0
-            lpips_test_hdr = 0.0
-            time_cost = 0.0
-
-            align_debug_path = os.path.join(log_path, 'test_set_vis', str(iteration))
-            os.makedirs(align_debug_path,exist_ok=True)
-
-            for viewpoint in tqdm(config['cameras']):
-                # CUDA launches are asynchronous; synchronize so FPS reflects renderer time.
-                torch.cuda.synchronize()
-                time_start = time.time()
-                image_hdr_raw = renderFunc(viewpoint, scene.gaussians, *renderArgs, iteration=iteration)["render"]
-                torch.cuda.synchronize()
-                time_end = time.time()
-                time_cost += time_end - time_start
-                
-                # image_hdr = tonemap(image_hdr_raw / image_hdr_raw.max())
-                # image_hdr = tonemap(torch.clamp(image_hdr_raw, 0.0, 1.0))
-                gt_image_hdr = viewpoint.original_image.to("cuda")
-                # gt_image_hdr = tonemap(gt_image_hdr / gt_image_hdr.max())
-                # gt_image_hdr = tonemap(torch.clamp(gt_image_hdr, 0.0, 1.0))
-                
-                if gt_image_hdr.max() > 1.0:
-                    image_hdr = tonemap(image_hdr_raw / image_hdr_raw.max())
-                    gt_image_hdr = tonemap(gt_image_hdr / gt_image_hdr.max())
-                else:
-                    image_hdr = tonemap(torch.clamp(image_hdr_raw, 0.0, 1.0))
-                    gt_image_hdr = tonemap(torch.clamp(gt_image_hdr, 0.0, 1.0))
-
-                psnr_test_hdr += psnr(image_hdr, gt_image_hdr).mean().double()
-                ssim_test_hdr += ssim(image_hdr, gt_image_hdr).mean().double()
-                lpips_test_hdr += lpips(image_hdr, gt_image_hdr, net_type='alex').mean().double()
-
-                pyexr.write(os.path.join(align_debug_path, '{}.exr'.format(viewpoint.image_name)), image_hdr_raw.permute(1, 2, 0).cpu().numpy() * args.max_radiance)
-        
-            psnr_test_hdr /= len(config['cameras'])
-            ssim_test_hdr /= len(config['cameras'])
-            lpips_test_hdr /= len(config['cameras'])
-            fps = len(config['cameras']) / time_cost if time_cost > 0 else 0.0
-
-            metrics = {
-                "scene": args.scene,
-                "iteration": int(iteration),
-                "num_test_views": len(config['cameras']),
-                "psnr": float(psnr_test_hdr.item()),
-                "ssim": float(ssim_test_hdr.item()),
-                "lpips": float(lpips_test_hdr.item()),
-                "fps": float(fps),
-                "render_time_s": float(time_cost),
-                "training_time_s": float(training_time_s) if training_time_s is not None else None,
-                "training_memory_peak_mib": training_memory_peak_mib,
-                "primitives": int(scene.gaussians.get_xyz.shape[0]),
-            }
-            summary_path = write_metrics_summary(log_path, metrics)
-
-            # TensorBoard: evaluation scalars
-            if tb_writer is not None:
-                prefix = f"eval/{config['name']}"
-                # Ensure python floats (psnr/ssim/lpips are torch scalars)
-                tb_writer.add_scalar(f"{prefix}/psnr_hdr", float(psnr_test_hdr.item()), iteration)
-                tb_writer.add_scalar(f"{prefix}/ssim_hdr", float(ssim_test_hdr.item()), iteration)
-                tb_writer.add_scalar(f"{prefix}/lpips_hdr", float(lpips_test_hdr.item()), iteration)
-                tb_writer.add_scalar(f"{prefix}/time_s", float(time_cost), iteration)
-                tb_writer.add_scalar(f"{prefix}/fps", float(fps), iteration)
-
-            exp_logger.info("[ITER {}] HDR Evaluating {}: PSNR {}, SSIM {}, LPIPS {}".format(iteration, config['name'], psnr_test_hdr, ssim_test_hdr, lpips_test_hdr))
-            exp_logger.info("[ITER {}] Time cost: {} s, Test speed: {} fps".format(iteration, time_cost, fps))
-            exp_logger.info("[ITER {}] Result summary: PSNR {:.4f}, SSIM {:.4f}, LPIPS {:.4f}, FPS {:.2f}, "
-                            "Training Memory {:.1f} MiB, Training Time {}, Primitives {} (saved to {})".format(
-                                iteration, metrics["psnr"], metrics["ssim"], metrics["lpips"], metrics["fps"],
-                                metrics["training_memory_peak_mib"],
-                                "N/A" if metrics["training_time_s"] is None else "{:.2f} s".format(metrics["training_time_s"]),
-                                metrics["primitives"], summary_path))
-    return time.perf_counter() - evaluation_start_time
-
-
 def training_report(exp_logger, iteration, Ll1_hdr, loss, elapsed, testing_iterations, scene: Scene, renderFunc, renderArgs,
                     log_path, args, tb_writer=None, training_time_s=None, training_memory_peak_mib=None):
     if iteration in testing_iterations:
-        torch.cuda.empty_cache()
-        evaluation_time_s = testing_report(exp_logger, iteration, scene, renderFunc, renderArgs, log_path, args=args,
-                                           tb_writer=tb_writer, training_time_s=training_time_s,
-                                           training_memory_peak_mib=training_memory_peak_mib)
-        torch.cuda.empty_cache()
-        return evaluation_time_s
+        metrics = {
+            "scene": args.scene,
+            "iteration": int(iteration),
+            "representation": args.representation,
+            "activation": args.activation,
+            "training_time_s": float(training_time_s) if training_time_s is not None else None,
+            "training_memory_peak_mib": training_memory_peak_mib,
+            "primitives": int(scene.gaussians.get_xyz.shape[0]),
+        }
+        summary_path = write_metrics_summary(log_path, metrics)
+        exp_logger.info(
+            "[ITER {}] Training summary: Memory {:.1f} MiB, Training Time {}, Primitives {} (saved to {})".format(
+                iteration,
+                metrics["training_memory_peak_mib"],
+                "N/A" if metrics["training_time_s"] is None else "{:.2f} s".format(metrics["training_time_s"]),
+                metrics["primitives"],
+                summary_path,
+            )
+        )
+        if tb_writer is not None:
+            tb_writer.add_scalar("train/memory_peak_mib", float(metrics["training_memory_peak_mib"]), iteration)
+            if metrics["training_time_s"] is not None:
+                tb_writer.add_scalar("train/time_total_s", float(metrics["training_time_s"]), iteration)
     return 0.0
 
 
