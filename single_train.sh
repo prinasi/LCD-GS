@@ -5,7 +5,7 @@ set -euo pipefail
 # Only the synthetic and real scenes defined under config/ are accepted.
 
 CONFIG_ROOT="config"
-MODEL_PATH="output/abl/lcdgs-exp"
+MODEL_PATH=""
 MODEL_PATH_EXPLICIT=0
 SKIP_EXISTING=1
 PYTHON_BIN="${PYTHON:-python3}"
@@ -13,6 +13,8 @@ FPS_WARMUP=2
 FPS_REPEATS=5
 FPS_VIEWS=8
 SKIP_RENDER_SAVE=0
+DEFAULT_REPRESENTATION="lcdgs"
+DEFAULT_ACTIVATION="exp"
 
 usage() {
     cat <<EOF
@@ -27,7 +29,7 @@ Examples:
   bash $0 all 0 --test_iterations 30000
 
 Options:
-  --model_path PATH    Exact output directory for one scene; output root for */all (default: output/repr)
+  --model_path PATH    Exact output directory for one scene; output root for */all (default: output/abl/<representation>-<activation>)
   --retrain            Train even when metrics_summary.json already exists
   --python PATH        Python executable (default: python3 or \$PYTHON)
   --fps_warmup N       Warmup passes before FPS timing (default: 2)
@@ -46,6 +48,31 @@ EOF
 die() {
     echo "Error: $*" >&2
     exit 1
+}
+
+normalize_representation() {
+    case "${1,,}" in
+        3dgs|mlp)
+            printf '3dgs\n'
+            ;;
+        lcdgs|rgbl|lrgb)
+            printf 'lcdgs\n'
+            ;;
+        *)
+            die "Unknown representation '$1'. Expected one of: 3dgs, lcdgs"
+            ;;
+    esac
+}
+
+normalize_activation() {
+    case "${1,,}" in
+        exp|softplus|relu)
+            printf '%s\n' "${1,,}"
+            ;;
+        *)
+            die "Unknown activation '$1'. Expected one of: exp, softplus, relu"
+            ;;
+    esac
 }
 
 if [[ $# -eq 1 && ( "$1" == -h || "$1" == --help ) ]]; then
@@ -113,6 +140,29 @@ while [[ $# -gt 0 ]]; do
 done
 
 command -v "$PYTHON_BIN" >/dev/null 2>&1 || die "Python executable not found: $PYTHON_BIN"
+
+for ((i = 0; i < ${#TRAIN_ARGS[@]}; ++i)); do
+    case "${TRAIN_ARGS[$i]}" in
+        --representation)
+            (( i + 1 < ${#TRAIN_ARGS[@]} )) || die "Missing value for --representation"
+            DEFAULT_REPRESENTATION="$(normalize_representation "${TRAIN_ARGS[$((i + 1))]}")"
+            ;;
+        --representation=*)
+            DEFAULT_REPRESENTATION="$(normalize_representation "${TRAIN_ARGS[$i]#*=}")"
+            ;;
+        --activation)
+            (( i + 1 < ${#TRAIN_ARGS[@]} )) || die "Missing value for --activation"
+            DEFAULT_ACTIVATION="$(normalize_activation "${TRAIN_ARGS[$((i + 1))]}")"
+            ;;
+        --activation=*)
+            DEFAULT_ACTIVATION="$(normalize_activation "${TRAIN_ARGS[$i]#*=}")"
+            ;;
+    esac
+done
+
+if [[ "$MODEL_PATH_EXPLICIT" -eq 0 ]]; then
+    MODEL_PATH="output/abl/${DEFAULT_REPRESENTATION}-${DEFAULT_ACTIVATION}"
+fi
 
 SYNTHETIC_SCENES=()
 REAL_SCENES=()
