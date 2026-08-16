@@ -9,6 +9,10 @@ MODEL_PATH="output/abl/lcdgs-exp"
 MODEL_PATH_EXPLICIT=0
 SKIP_EXISTING=1
 PYTHON_BIN="${PYTHON:-python3}"
+FPS_WARMUP=2
+FPS_REPEATS=5
+FPS_VIEWS=8
+SKIP_RENDER_SAVE=0
 
 usage() {
     cat <<EOF
@@ -26,6 +30,10 @@ Options:
   --model_path PATH    Exact output directory for one scene; output root for */all (default: output/repr)
   --retrain            Train even when metrics_summary.json already exists
   --python PATH        Python executable (default: python3 or \$PYTHON)
+  --fps_warmup N       Warmup passes before FPS timing (default: 2)
+  --fps_repeats N      Timed FPS repeats for averaging (default: 5)
+  --fps_views N        Number of test views used for FPS timing (default: 8)
+  --skip_render_save   Do not save full EXR test-set renders during eval_fps.py
   -h, --help           Show this help
 
 All remaining options are forwarded to train.py. For a single scene,
@@ -73,6 +81,25 @@ while [[ $# -gt 0 ]]; do
             [[ $# -ge 2 ]] || die "Missing value for --python"
             PYTHON_BIN="$2"
             shift 2
+            ;;
+        --fps_warmup)
+            [[ $# -ge 2 ]] || die "Missing value for --fps_warmup"
+            FPS_WARMUP="$2"
+            shift 2
+            ;;
+        --fps_repeats)
+            [[ $# -ge 2 ]] || die "Missing value for --fps_repeats"
+            FPS_REPEATS="$2"
+            shift 2
+            ;;
+        --fps_views)
+            [[ $# -ge 2 ]] || die "Missing value for --fps_views"
+            FPS_VIEWS="$2"
+            shift 2
+            ;;
+        --skip_render_save)
+            SKIP_RENDER_SAVE=1
+            shift
             ;;
         -h|--help)
             usage
@@ -138,7 +165,7 @@ done
 
 SUMMARY_FILE="$(mktemp "${TMPDIR:-/tmp}/hdr3dgs_metrics.XXXXXX")"
 trap 'rm -f "$SUMMARY_FILE"' EXIT
-printf 'Dataset\tScene\tPSNR\tSSIM\tLPIPS\tFPS\tTraining Memory (MiB)\tTraining Time (s)\tPrimitives\tOutput\n' > "$SUMMARY_FILE"
+printf 'Dataset\tScene\tRepresentation\tActivation\tPSNR\tSSIM\tLPIPS\tFPS\tTraining Memory (MiB)\tTraining Time (s)\tPrimitives\tOutput\n' > "$SUMMARY_FILE"
 
 for index in "${!SCENES[@]}"; do
     dataset="${DATASETS[$index]}"
@@ -161,7 +188,24 @@ for index in "${!SCENES[@]}"; do
         echo "==> Skipping completed $dataset/$scene ($metrics_path exists)"
     else
         echo "==> Training $dataset/$scene"
-        CUDA_VISIBLE_DEVICES="$GPU" "$PYTHON_BIN" train.py --config "$config_file" --model_path "$model_path" --eval --gpu_id "$GPU" "${TRAIN_ARGS[@]}"
+        CUDA_VISIBLE_DEVICES="$GPU" "$PYTHON_BIN" train.py --config "$config_file" --model_path "$model_path" --eval --test_iterations -1 --gpu_id "$GPU" "${TRAIN_ARGS[@]}"
+
+        echo "==> Evaluating $dataset/$scene"
+        EVAL_ARGS=(
+            --config "$config_file"
+            --model_path "$model_path"
+            --iteration -1
+            --fps_warmup "$FPS_WARMUP"
+            --fps_repeats "$FPS_REPEATS"
+            --fps_views "$FPS_VIEWS"
+        )
+        if [[ "$SKIP_RENDER_SAVE" -eq 1 ]]; then
+            EVAL_ARGS+=(--skip_render_save)
+        fi
+        CUDA_VISIBLE_DEVICES="$GPU" "$PYTHON_BIN" eval_fps.py "${EVAL_ARGS[@]}" "${TRAIN_ARGS[@]}"
+
+        echo "==> Summarizing $dataset/$scene"
+        CUDA_VISIBLE_DEVICES="$GPU" "$PYTHON_BIN" metrics.py --model_paths "$model_path"
     fi
 
     if [[ -f "$metrics_path" ]]; then
@@ -176,13 +220,16 @@ def value(key, precision):
     item = metrics.get(key)
     return "N/A" if item is None else format(item, precision)
 print("\t".join([
-    dataset, scene, value("psnr", ".4f"), value("ssim", ".4f"), value("lpips", ".4f"),
+    dataset, scene,
+    str(metrics.get("representation", "N/A")),
+    str(metrics.get("activation", "N/A")),
+    value("psnr", ".4f"), value("ssim", ".4f"), value("lpips", ".4f"),
     value("fps", ".2f"), value("training_memory_peak_mib", ".1f"),
     value("training_time_s", ".2f"), str(metrics.get("primitives", "N/A")), output,
 ]))
 PY
     else
-        printf '%s\t%s\tN/A\tN/A\tN/A\tN/A\tN/A\tN/A\tN/A\t%s\n' "$dataset" "$scene" "$model_path" >> "$SUMMARY_FILE"
+        printf '%s\t%s\tN/A\tN/A\tN/A\tN/A\tN/A\tN/A\tN/A\tN/A\tN/A\t%s\n' "$dataset" "$scene" "$model_path" >> "$SUMMARY_FILE"
         echo "Warning: no metrics summary produced for $dataset/$scene" >&2
     fi
 done
@@ -197,8 +244,8 @@ with open(summary_path, encoding="utf-8") as f:
     rows = [line.rstrip("\n").split("\t") for line in f if line.strip()]
 
 header, data_rows = rows[0], rows[1:]
-mean_row = ["Mean", "all scenes"] + ["N/A"] * (len(header) - 2)
-for column in range(2, 9):
+mean_row = ["Mean", "all scenes", "mixed", "mixed"] + ["N/A"] * (len(header) - 4)
+for column in range(4, 11):
     values = []
     for row in data_rows:
         try:
@@ -208,7 +255,7 @@ for column in range(2, 9):
         if math.isfinite(value):
             values.append(value)
     if values:
-        precision = 0 if column == 8 else (1 if column == 6 else (2 if column in (5, 7) else 4))
+        precision = 0 if column == 10 else (1 if column == 8 else (2 if column in (7, 9) else 4))
         mean_row[column] = f"{sum(values) / len(values):.{precision}f}"
 mean_row[-1] = f"{len(data_rows)} scene(s)"
 

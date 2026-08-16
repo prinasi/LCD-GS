@@ -65,13 +65,21 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
     if args.test_only:
         with torch.no_grad():
             exp_logger.info("\n[TESTING ONLY]")
-            testing_report(exp_logger, 0, scene, render, (pipe, background), log_path, args=dataset,
-                           tb_writer=tb_writer, training_time_s=0.0,
-                           training_memory_peak_mib=float(torch.cuda.max_memory_allocated() / (1024 ** 2)))
+            metrics = {
+                "scene": dataset.scene,
+                "iteration": 0,
+                "representation": dataset.representation,
+                "activation": dataset.activation,
+                "training_time_s": 0.0,
+                "training_memory_peak_mib": float(torch.cuda.max_memory_allocated() / (1024 ** 2)),
+                "primitives": int(scene.gaussians.get_xyz.shape[0]),
+            }
+            summary_path = write_metrics_summary(log_path, metrics)
+            exp_logger.info("[TESTING ONLY] Wrote training-only summary to {}".format(summary_path))
             if tb_writer is not None:
                 tb_writer.flush()
                 tb_writer.close()
-            return 
+            return
 
     viewpoint_stack = None
     ema_loss_for_log = 0.0
