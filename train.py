@@ -30,7 +30,6 @@ from arguments import (
 )
 import yaml
 import time
-import pyexr
 from torch.utils.tensorboard import SummaryWriter
 from utils.metrics_utils import write_metrics_summary
 
@@ -236,73 +235,6 @@ def prepare_output_and_logger(args):
     return exp_logger, log_path
 
 
-<<<<<<< HEAD
-=======
-def testing_report(exp_logger, iteration: int, scene: Scene, renderFunc, renderArgs, log_path: str, args, tb_writer=None):
-    validation_configs = ({'name': 'test', 'cameras': scene.getTestCameras()},
-                          # {'name': 'train', 'cameras': scene.getTrainCameras()}
-                            )
-    for config in validation_configs:
-        if config['cameras'] and len(config['cameras']) > 0:
-            psnr_test_hdr = 0.0
-            ssim_test_hdr = 0.0
-            lpips_test_hdr = 0.0
-            time_cost = 0.0
-
-            align_debug_path = os.path.join(log_path, 'test_set_vis', str(iteration))
-            os.makedirs(align_debug_path,exist_ok=True)
-
-            for viewpoint in tqdm(config['cameras']):
-                time_start = time.time()
-                image_hdr_raw = renderFunc(viewpoint, scene.gaussians, *renderArgs, iteration=iteration)["render"]
-                time_end = time.time()
-                time_cost += time_end - time_start
-                
-                # image_hdr = tonemap(image_hdr_raw / image_hdr_raw.max())
-                image_hdr = tonemap(torch.clamp(image_hdr_raw, 0.0, 1.0))
-                gt_image_hdr = viewpoint.original_image.to("cuda")
-                # gt_image_hdr = tonemap(gt_image_hdr / gt_image_hdr.max())
-                gt_image_hdr = tonemap(torch.clamp(gt_image_hdr, 0.0, 1.0))
-                
-                psnr_test_hdr += psnr(image_hdr, gt_image_hdr).mean().double()
-                ssim_test_hdr += ssim(image_hdr, gt_image_hdr).mean().double()
-                lpips_test_hdr += lpips(image_hdr, gt_image_hdr, net_type='alex').mean().double()
-
-                pyexr.write(os.path.join(align_debug_path, '{}.exr'.format(viewpoint.image_name)), image_hdr_raw.permute(1, 2, 0).cpu().numpy() * args.max_radiance)
-        
-            psnr_test_hdr /= len(config['cameras'])
-            ssim_test_hdr /= len(config['cameras'])
-            lpips_test_hdr /= len(config['cameras'])
-
-            # TensorBoard: evaluation scalars
-            if tb_writer is not None:
-                prefix = f"eval/{config['name']}"
-                # Ensure python floats (psnr/ssim/lpips are torch scalars)
-                tb_writer.add_scalar(f"{prefix}/psnr_hdr", float(psnr_test_hdr.item()), iteration)
-                tb_writer.add_scalar(f"{prefix}/ssim_hdr", float(ssim_test_hdr.item()), iteration)
-                tb_writer.add_scalar(f"{prefix}/lpips_hdr", float(lpips_test_hdr.item()), iteration)
-                tb_writer.add_scalar(f"{prefix}/time_s", float(time_cost), iteration)
-                try:
-                    tb_writer.add_scalar(f"{prefix}/fps", float(len(config['cameras']) / time_cost), iteration)
-                except Exception:
-                    pass
-
-            exp_logger.info("[ITER {}] HDR Evaluating {}: PSNR {}, SSIM {}, LPIPS {}".format(iteration, config['name'], psnr_test_hdr, ssim_test_hdr, lpips_test_hdr))
-            exp_logger.info("[ITER {}] Time cost: {} s, Test speed: {} fps".format(iteration, time_cost, len(config['cameras']) / time_cost))
-
-
-def training_report(exp_logger, iteration, Ll1_hdr, loss, elapsed, testing_iterations, scene: Scene, renderFunc, renderArgs, log_path, args, tb_writer=None):
-    if exp_logger and (iteration == 0 or (iteration) % 100 == 0):
-        torch.cuda.empty_cache()
-        exp_logger.info(f"Iter:{iteration}, HDR L1 loss={Ll1_hdr.item():.4g}, Total loss={loss.item():.4g}, Time:{int(elapsed)}")
-
-    if iteration in testing_iterations:
-        torch.cuda.empty_cache()
-        testing_report(exp_logger, iteration, scene, renderFunc, renderArgs, log_path, args=args, tb_writer=tb_writer)
-        torch.cuda.empty_cache()
-
-
->>>>>>> 9ec5b44718f003910dac387d356c740c580d988e
 if __name__ == "__main__":
     # Set up command line argument parser
     parser = ArgumentParser(description="Training script parameters")
@@ -328,7 +260,6 @@ if __name__ == "__main__":
     args.save_iterations.append(args.iterations)
     
     os.environ["CUDA_DEVICE_ORDER"] = 'PCI_BUS_ID'
-    # os.environ["CUDA_VISIBLE_DEVICES"] = args.gpu_id
 
     print("Optimizing scene " + args.config.split("/")[-1].split(".")[0])
 
