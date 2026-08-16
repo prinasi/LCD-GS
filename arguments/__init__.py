@@ -99,12 +99,12 @@ class ParamGroup:
             arg_type = str if value is None else t
             if shorthand:
                 if t == bool:
-                    group.add_argument("--" + key, ("-" + key[0:1]), default=value, type=str)
+                    group.add_argument("--" + key, ("-" + key[0:1]), nargs="?", const="True", default=value, type=str)
                 else:
                     group.add_argument("--" + key, ("-" + key[0:1]), default=value, type=arg_type)
             else:
                 if t == bool:
-                    group.add_argument("--" + key, default=value, type=str)
+                    group.add_argument("--" + key, nargs="?", const="True", default=value, type=str)
                 else:
                     group.add_argument("--" + key, default=value, type=arg_type)
 
