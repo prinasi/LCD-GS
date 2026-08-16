@@ -249,7 +249,10 @@ import json
 import sys
 with open(sys.argv[1], encoding='utf-8') as f:
     metrics = json.load(f)
-required = ["psnr", "ssim", "lpips", "fps"]
+required = [
+    "psnr", "ssim", "lpips", "fps",
+    "training_time_s", "training_memory_peak_mib", "primitives",
+]
 sys.exit(0 if all(metrics.get(key) is not None for key in required) else 1)
 PY
             then
@@ -257,7 +260,7 @@ PY
                 need_train=0
                 need_eval=0
             else
-                echo "==> Reusing trained model for $dataset/$scene and completing missing evaluation metrics"
+                echo "==> Reusing trained model for $dataset/$scene and completing missing metrics"
                 need_train=0
                 need_eval=1
             fi

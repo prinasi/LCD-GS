@@ -85,7 +85,6 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
     ema_loss_for_log = 0.0
     torch.cuda.reset_peak_memory_stats()
     training_start_time = time.perf_counter()
-    evaluation_time_s = 0.0
     progress_bar = tqdm(total=opt.iterations, initial=first_iter, desc="Training progress", dynamic_ncols=True)
     first_iter += 1
     for iteration in range(first_iter, opt.iterations + 1):        
@@ -182,7 +181,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
     progress_bar.close()
 
     torch.cuda.synchronize()
-    training_time_s = time.perf_counter() - training_start_time - evaluation_time_s
+    training_time_s = time.perf_counter() - training_start_time
     training_memory_peak_mib = float(torch.cuda.max_memory_allocated() / (1024 ** 2))
     metrics = {
         "scene": dataset.scene,
