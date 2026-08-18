@@ -2,7 +2,6 @@
 
 scene: sponza
 source_path: data_hdr/synthetic/sponza
-method: mlp
 
 # Gaussian Parameters
 convert_SHs_python: True

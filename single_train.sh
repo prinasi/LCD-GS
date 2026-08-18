@@ -54,10 +54,10 @@ die() {
 
 normalize_representation() {
     case "${1,,}" in
-        3dgs|mlp)
+        3dgs)
             printf '3dgs\n'
             ;;
-        lcdgs|rgbl|lrgb)
+        lcdgs)
             printf 'lcdgs\n'
             ;;
         *)

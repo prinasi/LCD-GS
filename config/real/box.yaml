@@ -2,7 +2,6 @@
 
 scene: box
 source_path: data_hdr/real/box
-method: rgbl
 llffhold: 8
 
 # Gaussian Parameters

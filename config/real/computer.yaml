@@ -2,7 +2,6 @@
 
 scene: computer
 source_path: data_hdr/real/computer
-method: rgbl
 llffhold: 8
 
 # Gaussian Parameters

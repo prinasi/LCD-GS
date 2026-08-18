@@ -2,7 +2,6 @@
 
 scene: plushtoy
 source_path: data_hdr/real/plushtoy
-method: rgbl
 llffhold: 8
 
 # Gaussian Parameters

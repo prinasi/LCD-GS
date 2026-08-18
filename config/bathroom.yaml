@@ -2,7 +2,6 @@
 
 scene: bathroom
 source_path: data_hdr/synthetic/bathroom
-method: mlp
 
 # Gaussian Parameters
 convert_SHs_python: True

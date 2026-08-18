@@ -2,7 +2,6 @@
 
 scene: dog
 source_path: data_hdr/synthetic/dog
-method: mlp
 
 # Gaussian Parameters
 convert_SHs_python: True

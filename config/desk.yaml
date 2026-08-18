@@ -2,7 +2,6 @@
 
 scene: desk
 source_path: data_hdr/synthetic/desk
-method: mlp
 
 # Gaussian Parameters
 convert_SHs_python: True

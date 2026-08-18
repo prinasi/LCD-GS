@@ -6,8 +6,8 @@ A research codebase for high dynamic range (HDR) novel view synthesis based on 3
 
 - **HDR supervision**: scenes are trained against linear HDR (`.exr`) images; the loss is computed in mu-law tonemapped space (configurable via `use_tonemap_loss`).
 - **Two representations** (`--representation`):
-  - `3dgs` — MLP-based color field as in HDR-GS (alias: `mlp`).
-  - `lcdgs` — LCD-GS style decomposition into a luminance part plus color, which the activation is applied to (alias: `rgbl` / `lrgb`).
+  - `3dgs` — MLP-based color field as in HDR-GS.
+  - `lcdgs` — LCD-GS style decomposition into a luminance part plus color, which the activation is applied to.
 - **Luminance activations** (`--activation`): `exp` (default), `softplus`, `relu`.
 - **Config-driven**: every scene is fully described by a YAML file under `config/`; command-line flags override config values.
 - **One-command pipeline**: `single_train.sh` trains, evaluates, benchmarks FPS, and prints a comparable per-scene metric table (including a mean row).
@@ -182,7 +182,6 @@ Scene configs are YAML files whose keys override the built-in defaults (`argumen
 ```yaml
 scene: bathroom
 source_path: data_hdr/synthetic/bathroom   # dataset root
-method: mlp                                # representation hint (mlp -> 3dgs, rgbl -> lcdgs)
 
 iterations: 30_000
 densify_from_iter: 600

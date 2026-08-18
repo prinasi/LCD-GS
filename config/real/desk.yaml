@@ -2,7 +2,6 @@
 
 scene: desk
 source_path: data_hdr/real/desk
-method: rgbl
 llffhold: 8
 
 # Gaussian Parameters

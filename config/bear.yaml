@@ -2,7 +2,6 @@
 
 scene: bear
 source_path: data_hdr/synthetic/bear
-method: mlp
 
 # Gaussian Parameters
 convert_SHs_python: True

@@ -22,16 +22,9 @@ def normalize_representation(value):
     if value is None:
         return None
     normalized = _normalize_token(value)
-    aliases = {
-        "3dgs": "3dgs",
-        "mlp": "3dgs",
-        "lcdgs": "lcdgs",
-        "rgbl": "lcdgs",
-        "lrgb": "lcdgs",
-    }
-    if normalized not in aliases:
+    if normalized not in ("3dgs", "lcdgs"):
         raise ValueError(f"Unknown representation '{value}'. Expected one of: 3dgs, lcdgs")
-    return aliases[normalized]
+    return normalized
 
 
 def normalize_activation(value):
@@ -71,10 +64,7 @@ def apply_config_overrides(args, config, overrides):
 
 def resolve_representation(args):
     explicit = normalize_representation(getattr(args, "representation", None))
-    if explicit is not None:
-        return explicit
-    configured = normalize_representation(getattr(args, "method", None))
-    return configured if configured is not None else "lcdgs"
+    return explicit if explicit is not None else "lcdgs"
 
 
 def resolve_activation(args):
@@ -131,7 +121,6 @@ class ModelParams(ParamGroup):
         self.eval = False
 
         self.render_video = True
-        self.method = 'lrgb'
         self.representation = None
         self.activation = None
         self.max_radiance = 1.0
