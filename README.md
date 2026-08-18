@@ -19,7 +19,7 @@ A research codebase for high dynamic range (HDR) novel view synthesis based on 3
 Requires an NVIDIA GPU with CUDA. We recommend [Conda](https://docs.conda.io/en/latest/miniconda.html):
 
 ```sh
-# clone with submodules (diff-gaussian-rasterization, simple-knn, SIBR_viewers)
+# clone with submodules (diff-gaussian-rasterization, simple-knn)
 git clone https://github.com/prinasi/LCD-GS.git --recursive
 cd HDR-3DGS
 
@@ -32,6 +32,13 @@ conda activate hdr_gs
 ```
 
 `SIBR_viewers` is only needed for the interactive SIBR viewer; it is not required for training or evaluation.
+
+`SIBR_viewers` is vendored into this repository (not a submodule) from
+[`https://gitlab.inria.fr/sibr/sibr_core.git`](https://gitlab.inria.fr/sibr/sibr_core)
+at commit `0103f7fd75deb0f392c339c74a4ec1cf728e31d1`, and carries local
+modifications for Linux builds and this project's HDR features (SH3 default,
+`3dgs`/`lcdgs` representations with `exp`/`softplus`/`relu` activations,
+mu-law tonemapping, attribute-based PLY loading with luminance).
 
 The Linux viewer is built from source using the instructions in
 [`SIBR_viewers/README.md`](SIBR_viewers/README.md). It supports this project's
