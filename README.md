@@ -40,10 +40,43 @@ modifications for Linux builds and this project's HDR features (SH3 default,
 `3dgs`/`lcdgs` representations with `exp`/`softplus`/`relu` activations,
 mu-law tonemapping, attribute-based PLY loading with luminance).
 
-The Linux viewer is built from source using the instructions in
-[`SIBR_viewers/README.md`](SIBR_viewers/README.md). It supports this project's
-SH3 `3dgs` and `lcdgs` representations, including `exp`, `softplus`, and `relu`
-HDR activations. Launch a newly trained model with:
+#### Building the viewer on Linux
+
+Verified with GCC 9, Ninja, and FFmpeg 7 / OpenCV 4 / Assimp provided by the
+conda environment. All build products land in `SIBR_viewers/build/` and
+`SIBR_viewers/install/` — both are git-ignored, so building never bloats the
+repository.
+
+```sh
+# rasterizer source needed by the SIBR HDR renderer (not vendored, taken from
+# the official 3DGS repo)
+git clone --depth 1 https://github.com/graphdeco-inria/gaussian-splatting /tmp/gaussian-splatting
+
+# (optional) install the native deps into the conda env
+conda install -c conda-forge opencv ffmpeg assimp ninja pkg-config
+
+PKG_CONFIG_PATH=$CONDA_PREFIX/lib/pkgconfig cmake -S SIBR_viewers -B SIBR_viewers/build \
+    -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_DOCUMENTATION=OFF \
+    -DCMAKE_PREFIX_PATH=$CONDA_PREFIX \
+    -DASSIMP_DIR=$CONDA_PREFIX \
+    -DFFMPEG_DIR=$CONDA_PREFIX \
+    -DOpenCV_DIR=$CONDA_PREFIX/lib/cmake/opencv4 \
+    -DSIBR_CUDA_RASTERIZER_SOURCE_DIR=/tmp/gaussian-splatting/CudaRasterizer \
+    -DBUILD_IBR_DATASET_TOOLS=OFF -DBUILD_IBR_ULR=OFF -DBUILD_IBR_REMOTE=OFF \
+    -DBUILD_IBR_GAUSSIANVIEWER=ON
+
+ninja -C SIBR_viewers/build -j "$(nproc)"
+cmake --install SIBR_viewers/build
+```
+
+System packages work too (`apt install libassimp-dev libavcodec-dev
+libavformat-dev libavutil-dev libswscale-dev libopencv-dev`); in that case drop
+the `-D*_DIR` / `PKG_CONFIG_PATH` overrides or point them at `/usr`. If the
+compiler complains about missing `-fpermissive` / C++17 flags in a reconfigured
+tree, wipe the cache first: `rm -rf SIBR_viewers/build`.
+
+Launch a newly trained model with:
 
 ```sh
 SIBR_viewers/install/bin/SIBR_gaussianViewer_app --model-path output/bathroom
