@@ -20,7 +20,7 @@ Requires an NVIDIA GPU with CUDA. We recommend [Conda](https://docs.conda.io/en/
 
 ```sh
 # clone with submodules (diff-gaussian-rasterization, simple-knn, SIBR_viewers)
-git clone <repo-url> --recursive
+git clone https://github.com/prinasi/LCD-GS.git --recursive
 cd HDR-3DGS
 
 # if submodules were not fetched at clone time
@@ -32,6 +32,19 @@ conda activate hdr_gs
 ```
 
 `SIBR_viewers` is only needed for the interactive SIBR viewer; it is not required for training or evaluation.
+
+The Linux viewer is built from source using the instructions in
+[`SIBR_viewers/README.md`](SIBR_viewers/README.md). It supports this project's
+SH3 `3dgs` and `lcdgs` representations, including `exp`, `softplus`, and `relu`
+HDR activations. Launch a newly trained model with:
+
+```sh
+SIBR_viewers/install/bin/SIBR_gaussianViewer_app --model-path output/bathroom
+```
+
+Legacy outputs whose `cfg_args` does not contain canonical representation and
+activation fields can override them explicitly with
+`--representation lcdgs --activation exp`.
 
 ## Dataset
 
