@@ -28,7 +28,7 @@ git submodule update --init --recursive
 
 # create the environment (torch 2.3.0+cu118 / python 3.10 / CUDA 11.8 wheels)
 conda env create --file environment.yml
-conda activate hdr_gs
+conda activate lcdgs
 ```
 
 `SIBR_viewers` is only needed for the interactive SIBR viewer; it is not required for training or evaluation.
