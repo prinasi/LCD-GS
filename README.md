@@ -26,7 +26,7 @@ cd HDR-3DGS
 # if submodules were not fetched at clone time
 git submodule update --init --recursive
 
-# create the environment (pytorch 1.12.1 / python 3.7 / CUDA 11.6)
+# create the environment (torch 2.3.0+cu118 / python 3.10 / CUDA 11.8 wheels)
 conda env create --file environment.yml
 conda activate hdr_gs
 ```
