@@ -28,82 +28,27 @@
 #include <boost/filesystem.hpp>
 
 //// Determine the operating system ////
-# if defined(_WIN32)
-#  define SIBR_OS_WINDOWS
-// Windows define macro for 'far' and 'near'...
-// http://stackoverflow.com/questions/118774/is-there-a-clean-way-to-prevent-windows-h-from-creating-a-near-far-macro
-// We could use other names than far and near but because we work in
-// computer graphics, I am sure that future guys will also try to
-// declare variables called far/near and loose time until finding
-// this is all because windows.
-
-// Edit: I wanted to do something about it (a warning message) but it
-// slow the compilation time (~5sec on my machine), so I let this code
-// but disabled by default.
-#  if SIBR_UNDEF_WINDOWMACROS
-// The strategy here is to undef macros AFTER including
-// headers that use them.
-#   pragma warning(push, 0)
-
-// Note including this file increase the compilation time
-// of the core libs by 5 additional seconds.
-#    include <windows.h>
-#    include <shlguid.h>
-#    include <commctrl.h>
-#    include <isguids.h>
-#    include <ShlObj.h>
-#   pragma warning(pop)
-#   undef far
-#   undef near
-#  endif // SIBR_UNDEF_WINDOWMACROS
-# elif defined(__unix__)
+# if defined(__unix__)
 #  define SIBR_OS_UNIX
 # elif defined(__APPLE__) && defined(__MACH__)
 #  define SIBR_OS_MAC
 # else
 #  error This operating system might be not supported.
 # endif
-
 //# undef NDEBUG /// \todo By undefining NDEBUG, I enable the assert system definition. (TODO RELEASE: remove this)
 // (it certainly not a good pratice but it reveal previous assert already in the code)
 
-# ifdef SIBR_OS_WINDOWS
-
-#   pragma warning(disable:4503) // decorated name length exceeded, name was truncated
-//   The two following lines disable warning concerning 'inconsistent dll linkage'.
-//   MSVC doesn't like exporting STL containers because their implementation (their 'dll')
-//   can be different from one Windows to another. Unix garantees to provide a universal
-//   implementation and doesn't have this problem.
-//   My point of view is:
-//   - Make the code compliants with Windows' dlls will make us:
-//     1) lose lots of time (if we need to wrap STL containers each time we use them...)
-//     2) break the beauty of the code (we want to keep simple code).
-//   - Once we will release this code (for a large public), we should:
-//     1) Either explicitely export EVERY template/stl containers we use.
-//     2) Or provide msvc's dll (redistribuable) that contains the same stl implementation
-#   pragma warning(disable:4251)
-#   pragma warning(disable:4273)
-
-//// Export Macro (used for creating DLLs) ////
-#  ifdef SIBR_STATIC_DEFINE
-#    define SIBR_EXPORT
-#    define SIBR_NO_EXPORT
-#  else
-#    ifndef SIBR_SYSTEM_EXPORT
-#      ifdef SIBR_SYSTEM_EXPORTS
-          /* We are building this library */
-#        define SIBR_SYSTEM_EXPORT __declspec(dllexport)
-#      else
-          /* We are using this library */
-#        define SIBR_SYSTEM_EXPORT __declspec(dllimport)
-#      endif
-#    endif
-#    ifndef SIBR_NO_EXPORT
-#      define SIBR_NO_EXPORT
-#    endif
-#  endif
+//// Export Macro (used for creating shared libraries) ////
+# ifdef SIBR_STATIC_DEFINE
+#  define SIBR_EXPORT
+#  define SIBR_NO_EXPORT
 # else
-#  define SIBR_SYSTEM_EXPORT
+#  ifndef SIBR_SYSTEM_EXPORT
+#   define SIBR_SYSTEM_EXPORT
+#  endif
+#  ifndef SIBR_NO_EXPORT
+#   define SIBR_NO_EXPORT
+#  endif
 # endif
 
 //// Deprecator Macro (used to flag as 'deprecated' some functionalities)  ////

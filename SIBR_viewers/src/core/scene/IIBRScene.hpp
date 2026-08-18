@@ -48,11 +48,12 @@ namespace sibr {
 		/** Scene initialization infos. */
 		struct SceneOptions
 		{
-			bool		renderTargets = true; ///< Load rendertargets?
-			bool		mesh = true; ///< Load mesh?
-			bool		images = true; ///< Load images?
-			bool		cameras = true; ///< Load cameras?
-			bool        texture = true; ///< Load texture ?
+			SceneOptions() : renderTargets(true), mesh(true), images(true), cameras(true), texture(true) {}
+			bool renderTargets; ///< Load rendertargets?
+			bool mesh; ///< Load mesh?
+			bool images; ///< Load images?
+			bool cameras; ///< Load cameras?
+			bool texture; ///< Load texture ?
 		};
 
 		/**

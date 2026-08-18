@@ -27,7 +27,7 @@ namespace sibr
 		const double red = sibr::clamp(scProba, 0.0, 1.0);
 		const double green = sibr::clamp(scProba - 1, 0.0, 1.0);
 		const double blue = sibr::clamp(scProba - 2, 0.0, 1.0);
-		return sibr::Vector3ub(unsigned char(red * 255), unsigned char(green * 255), unsigned char(blue * 255));
+		return sibr::Vector3ub(static_cast<unsigned char>(red * 255), static_cast<unsigned char>(green * 255), static_cast<unsigned char>(blue * 255));
 	}
 
 	double getProbaFromLinearColor(const sibr::Vector3ub & color) {

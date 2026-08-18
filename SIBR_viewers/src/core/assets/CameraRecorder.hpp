@@ -199,6 +199,17 @@ namespace sibr
 		void recordOfflinePath(const std::string& outPathDir, ViewBase::Ptr view, const std::string& prefix);
 
 		/**
+		 * Initialize the offline path rendering with the given camera.
+		 * \param cam the camera to record
+		 * \param basePath the base path for the output images
+		 */
+		void setViewPath(const Camera& cam, const std::string& basePath) {
+			_savingPath = basePath;
+			_saving = true;
+			_cameras.push_back(cam);
+		}
+
+		/**
 		 * \return the interpolation speed
 		*/
 		float & speed() { return _speed; }

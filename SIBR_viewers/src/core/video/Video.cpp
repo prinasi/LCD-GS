@@ -102,7 +102,7 @@ namespace sibr
 		cv::Mat volume(L, N, CV_8UC1);
 		setCurrentFrame(starting_frame);
 		for (int i = 0; i < L; ++i) {
-			cap >> volume.row(i).reshape(3, h);
+			cap.read(volume.row(i).reshape(3, h));
 		}
 		setCurrentFrame(0);
 

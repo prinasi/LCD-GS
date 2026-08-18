@@ -210,7 +210,7 @@ namespace sibr
 		 *\param description help message description
 		 */
 		Arg(const std::string & key, const T & default_value, const std::string & description = "") {
-			value = CommandLineArgs::getGlobal().get<T>(key, default_value);
+			this->value = CommandLineArgs::getGlobal().get<T>(key, default_value);
 			// \todo We could display default values if we had a common stringization method.
 			CommandLineArgs::getGlobal().registerCommand(key, description, ValueGetter<T>::toString(default_value));
 		}
@@ -460,6 +460,30 @@ namespace sibr
 		}
 		static std::string toString(const int & value) {
 			return std::to_string(value);
+		}
+	};
+
+	/// Specialization of value getter for Vector2i.
+	/// \ingroup sibr_system
+	template<>
+	struct ValueGetter<Vector2i> {
+		static Vector2i get(const std::vector<std::string> & values, uint n) {
+			return Vector2i(std::stoi(values[n]), std::stoi(values[n + 1]));
+		}
+		static std::string toString(const Vector2i & value) {
+			return std::to_string(value[0]) + " " + std::to_string(value[1]);
+		}
+	};
+
+	/// Specialization of value getter for Vector3f.
+	/// \ingroup sibr_system
+	template<>
+	struct ValueGetter<Vector3f> {
+		static Vector3f get(const std::vector<std::string> & values, uint n) {
+			return Vector3f(std::stof(values[n]), std::stof(values[n + 1]), std::stof(values[n + 2]));
+		}
+		static std::string toString(const Vector3f & value) {
+			return std::to_string(value[0]) + " " + std::to_string(value[1]) + " " + std::to_string(value[2]);
 		}
 	};
 

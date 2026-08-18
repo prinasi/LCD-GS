@@ -321,12 +321,15 @@ namespace sibr
 	SIBR_SYSTEM_EXPORT std::string getInstallDirectory()
 	{
 		char exePath[4095];
+		ssize_t len = readlink("/proc/self/exe", exePath, sizeof(exePath) - 1);
+		if (len > 0)
+			exePath[len] = '\0';
+		else
+			exePath[0] = '\0';
 
-		unsigned int len = GetModuleFileNameA(GetModuleHandleA(0x0), exePath, MAX_PATH);
+		std::string installDirectory = parentDirectory(parentDirectory(std::string(exePath)));
 
-		std::string installDirectory = parentDirectory(parentDirectory(exePath));
-
-		if (len == 0 && !directoryExists(installDirectory + "/bin")) // memory not sufficient or general error occured
+		if (len <= 0 && !directoryExists(installDirectory + "/bin")) // memory not sufficient or general error occured
 		{
 			SIBR_ERR << "Can't find install folder! Please specify as command-line option using --appPath option!" << std::endl;
 		}
@@ -379,7 +382,7 @@ namespace sibr
 		CoTaskMemFree(path_tmp);
 #else
 		struct passwd *pw = getpwuid(getuid());
-		appDataDirectory += pw->pw_dir + "/.sibr";
+		appDataDirectory += std::string(pw->pw_dir) + "/.sibr";
 #endif
 
 		makeDirectory(appDataDirectory);

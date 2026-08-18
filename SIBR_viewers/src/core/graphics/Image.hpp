@@ -15,6 +15,7 @@
 # include "core/graphics/Config.hpp"
 # include "core/system/Vector.hpp"
 # include "core/system/ByteStream.hpp"
+# include <type_traits>
 
 # pragma warning(push, 0)
 #  include <opencv2/core/core.hpp>
@@ -553,7 +554,7 @@ namespace sibr
 		void reset(ImageType * ptr) { imPtr.reset(ptr); }
 
 		/** \return the image */
-		typename Image<T_Type, T_NumComp>*	get() { return imPtr.get(); };
+		Image<T_Type, T_NumComp>*	get() { return imPtr.get(); };
 
 		/** Pixel accessor.
 		\param x x coordinate
@@ -582,16 +583,16 @@ namespace sibr
 		typename Image<T_Type, T_NumComp>::Pixel&				operator()(const sibr::Vector2i & xy);
 
 		/** \return the dereferenced image */
-		typename Image<T_Type, T_NumComp>&						operator * () { return imPtr.operator*(); };
+		Image<T_Type, T_NumComp>&						operator * () { return imPtr.operator*(); };
 
 		/** \return the dereferenced image */
-		const typename Image<T_Type, T_NumComp>&				operator * () const { return imPtr.operator*(); };
+		const Image<T_Type, T_NumComp>&				operator * () const { return imPtr.operator*(); };
 
 		/** \return raw pointer to the image */
-		typename Image<T_Type, T_NumComp>*						operator -> () { return imPtr.operator->(); };
+		Image<T_Type, T_NumComp>*						operator -> () { return imPtr.operator->(); };
 
 		/** \return raw pointer to the image */
-		const typename Image<T_Type, T_NumComp>*				operator -> () const { return imPtr.operator->(); };
+		const Image<T_Type, T_NumComp>*				operator -> () const { return imPtr.operator->(); };
 		
 		/** Assign a shared ptr.
 		\param imgShPtr the shared pointer
@@ -1135,7 +1136,7 @@ namespace sibr
 	std::string Image<T_Type, T_NumComp>::pixelStr(const ::sibr::Vector2i & xy)  const {
 		if (isInRange(xy)) {
 			std::stringstream ss;
-			ss << "( " << operator()(xy).cast<std::conditional<std::is_same_v<T_Type, uchar>, int, T_Type>::type>().transpose() << " )";
+			ss << "( " << operator()(xy).template cast<typename std::conditional<std::is_same_v<T_Type, uchar>, int, T_Type>::type>().transpose() << " )";
 			return  ss.str();
 		}
 		return "";
@@ -1218,8 +1219,8 @@ namespace sibr
 			return Eigen::Matrix<T_Type, T_NumComp, 1, Eigen::DontAlign>();
 		}
 
-		const sibr::Vector2i cornerPixel = (queryPosition - 0.5f*sibr::Vector2f(1, 1)).unaryExpr([](float f) { return std::floor(f); }).cast<int>();
-		const sibr::Vector2f ts = queryPosition - (cornerPixel.cast<float>() + 0.5f*sibr::Vector2f(1, 1));
+		const sibr::Vector2i cornerPixel = (queryPosition - 0.5f*sibr::Vector2f(1, 1)).unaryExpr([](float f) { return std::floor(f); }).template cast<int>();
+		const sibr::Vector2f ts = queryPosition - (cornerPixel.template cast<float>() + 0.5f*sibr::Vector2f(1, 1));
 
 		const sibr::Vector2i topLeft(0, 0), bottomRight(w() - 1, h() - 1);
 
@@ -1228,11 +1229,11 @@ namespace sibr
 		const sibr::Vector2i mp = sibr::clamp<int, 2>(cornerPixel + sibr::Vector2i(0, 1), topLeft, bottomRight);
 		const sibr::Vector2i pp = sibr::clamp<int, 2>(cornerPixel + sibr::Vector2i(1, 1), topLeft, bottomRight);
 		return (
-			operator()(mm).cast<float>() * (1.0f - ts[0]) * (1.0f - ts[1]) +
-			operator()(pm).cast<float>() * ts[0] * (1.0f - ts[1]) +
-			operator()(mp).cast<float>() * (1.0f - ts[0]) * ts[1] +
-			operator()(pp).cast<float>() * ts[0] * ts[1]
-			).cast<T_Type>();
+			operator()(mm).template cast<float>() * (1.0f - ts[0]) * (1.0f - ts[1]) +
+			operator()(pm).template cast<float>() * ts[0] * (1.0f - ts[1]) +
+			operator()(mp).template cast<float>() * (1.0f - ts[0]) * ts[1] +
+			operator()(pp).template cast<float>() * ts[0] * ts[1]
+			).template cast<T_Type>();
 	}
 
 	template<typename T_Type, unsigned int T_NumComp>
@@ -1264,15 +1265,15 @@ namespace sibr
 			return Vector<T_Type, T_NumComp>();
 		}
 
-		const sibr::Vector2i cornerPixel = (queryPosition - 0.5f*sibr::Vector2f(1, 1)).unaryExpr([](float f) { return std::floor(f); }).cast<int>();
-		const sibr::Vector2f ts = queryPosition - (cornerPixel.cast<float>() + 0.5f*sibr::Vector2f(1, 1));
+		const sibr::Vector2i cornerPixel = (queryPosition - 0.5f*sibr::Vector2f(1, 1)).unaryExpr([](float f) { return std::floor(f); }).template cast<int>();
+		const sibr::Vector2f ts = queryPosition - (cornerPixel.template cast<float>() + 0.5f*sibr::Vector2f(1, 1));
 
 		ColorStack colorsGrid[4];
 		const sibr::Vector2i topLeft(0, 0), bottomRight(w() - 1, h() - 1);
 		for (int i = 0; i < 4; ++i) {
 			for (int j = 0; j < 4; ++j) {
 				const sibr::Vector2i pixelPosition = cornerPixel + offsets[i][j];
-				colorsGrid[i].col(j) = operator()(sibr::clamp(pixelPosition, topLeft, bottomRight)).cast<float>();
+				colorsGrid[i].col(j) = operator()(sibr::clamp(pixelPosition, topLeft, bottomRight)).template cast<float>();
 			}
 		}
 
@@ -1282,7 +1283,7 @@ namespace sibr
 		}
 
 		Vector<float, T_NumComp> resultFloat = monoCubic(ts[1], bs);
-		return (resultFloat.unaryExpr([](float f) { return sibr::clamp(f, 0.0f, sibr::opencv::imageTypeRange<T_Type>()); })).cast<T_Type>();
+		return (resultFloat.unaryExpr([](float f) { return sibr::clamp(f, 0.0f, sibr::opencv::imageTypeRange<T_Type>()); })).template cast<T_Type>();
 	}
 
 	template <typename sibr_T, typename openCV_T, int N>

@@ -321,7 +321,7 @@ namespace sibr {
 	void InteractiveCameraHandler::snapToCamera(const int i) {
 		if (!_interpPath.empty()) {
 			unsigned int nearestCam = (i == -1 ? findNearestCamera(_interpPath) : i);
-			nearestCam = sibr::clamp(nearestCam, unsigned int(0), unsigned int(_interpPath.size() - 1));
+			nearestCam = sibr::clamp(nearestCam, static_cast<unsigned int>(0), static_cast<unsigned int>(_interpPath.size() - 1));
 			fromCamera(*_interpPath[nearestCam], true, false);
 		}
 	}

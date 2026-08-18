@@ -17,6 +17,7 @@
 #include <core/system/SimpleTimer.hpp>
 #include <core/graphics/Input.hpp>
 #include <core/graphics/Window.hpp>
+#include <imgui.h>
 
 #include <string>
 

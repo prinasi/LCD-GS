@@ -266,7 +266,7 @@ namespace sibr {
 				}
 				const std::vector<sibr::Image<T_Type, T_NumComp> > & imgs = (scale == 0 ?  images : resized_imgs);
 
-				sibr::Texture2DArray<T_Type, T_NumComp>::Ptr layer = std::make_shared<sibr::Texture2DArray<T_Type, T_NumComp>>();
+				typename sibr::Texture2DArray<T_Type, T_NumComp>::Ptr layer = std::make_shared<sibr::Texture2DArray<T_Type, T_NumComp>>();
 
 				layer->createFromImages(imgs);
 
@@ -286,7 +286,7 @@ namespace sibr {
 			checkNewLayer(images);
 
 			using Lambda_Out_Image_Type = decltype(lambda(images[0]));
-			using Lambda_Out_Type = Lambda_Out_Image_Type::Type;
+			using Lambda_Out_Type = typename Lambda_Out_Image_Type::Type;
 			const int Lambda_Out_N = Lambda_Out_Image_Type::e_NumComp;
 
 			for (int scale = 0; scale < scalingOptions.numScale; ++scale) {
@@ -320,7 +320,7 @@ namespace sibr {
 					imagesPtr.push_back(layerPtrs);
 				}
 
-				sibr::Texture2DArray<Lambda_Out_Type, Lambda_Out_N>::Ptr layer = std::make_shared<sibr::Texture2DArray<Lambda_Out_Type, Lambda_Out_N> >();
+				typename sibr::Texture2DArray<Lambda_Out_Type, Lambda_Out_N>::Ptr layer = std::make_shared<sibr::Texture2DArray<Lambda_Out_Type, Lambda_Out_N> >();
 				layer->createFromImages(lambdaImgs);
 				sibr::ITexture2DArray::Ptr layerBase(layer);
 				imagesLayers[scale].push_back(layerBase);

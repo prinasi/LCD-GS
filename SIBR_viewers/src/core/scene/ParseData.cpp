@@ -253,9 +253,9 @@ namespace sibr {
 		if (sibr::fileExists(blackListFile)) {
 			std::string line;
 			std::vector<std::string> splitS;
-			std::ifstream blackListFile(blackListFile);
-			if (blackListFile.is_open()) {
-				while (std::getline(blackListFile, line)) {
+			std::ifstream blackListFileStream(blackListFile);
+			if (blackListFileStream.is_open()) {
+				while (std::getline(blackListFileStream, line)) {
 					split(splitS, line, is_any_of(" "));
 					//std::cout << splitS.size() << std::endl;
 					if (splitS.size() > 0) {

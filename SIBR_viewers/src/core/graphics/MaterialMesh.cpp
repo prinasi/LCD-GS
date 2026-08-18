@@ -675,7 +675,7 @@ namespace sibr
 										nodeTexture->first_attribute("value")->value();
 									sibr::Vector3f colorMaterial;
 									float redComponent, greenComponent, blueComponent;
-									sscanf_s(colorString.c_str(), "%f, %f, %f",
+									sscanf(colorString.c_str(), "%f, %f, %f",
 										&redComponent, &greenComponent, &blueComponent);
 									const sibr::ImageRGBA::Pixel color(
 										static_cast<const unsigned char>(redComponent * 255),

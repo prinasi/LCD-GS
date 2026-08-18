@@ -129,8 +129,8 @@ namespace sibr {
 		void scale(double d) {
 			mat *= d;
 		}
-		template<typename T>
-		void add(const VideoVolume<T,N> & other) {
+		template<typename U>
+		void add(const VideoVolume<U,N> & other) {
 			cv::add(mat, other.mat, mat, cv::noArray(), cv_type);
 		}
 
@@ -190,8 +190,8 @@ namespace sibr {
 			return out;
 		}
 
-		template<typename T, uint M>
-		void applyMaskInPlace(const VideoVolume<T, M> & mask) {
+		template<typename U, uint M>
+		void applyMaskInPlace(const VideoVolume<U, M> & mask) {
 			for (int t = 0; t < l; ++t) {
 				cv::multiply(cvConvertMatTo<float, N>(frame(t)), cvConvertMatTo<float, N>(mask.frame(t)), frame(t), 1 / 255.0);
 			}
@@ -631,7 +631,7 @@ namespace sibr {
 
 		//std::cout << " num_levels : " << num_levels << std::endl;
 
-		sibr::Volume3f current_v = vid.convertTo<float>(), down, up;
+		sibr::Volume3f current_v = vid.template convertTo<float>(), down, up;
 		for (int i = 0; i < (int)num_levels - 1; ++i) {
 			//std::cout << i << " " << current_v.l << std::endl;
 			down = current_v.pyrDownTemporal();
@@ -640,10 +640,10 @@ namespace sibr {
 			//up.play(30, { 1200,800 });
 			current_v.substract(up);
 			current_v.shift(128);
-			out.push_back(current_v.convertTo<T>());
+			out.push_back(current_v.template convertTo<T>());
 			std::swap(current_v, down);
 		}
-		out.push_back(current_v.convertTo<T>());
+		out.push_back(current_v.template convertTo<T>());
 		return out;
 	}
 
@@ -653,7 +653,7 @@ namespace sibr {
 	sibr::VideoVolume<T,3> collapseLaplacianPyramidTemporal(const std::vector<sibr::VideoVolume<T, 3>>& pyr, double shift,
 		bool debug = false)
 	{
-		sibr::Volume3f v = pyr.back().convertTo<float>();
+		sibr::Volume3f v = pyr.back().template convertTo<float>();
 		for (int i = (int)pyr.size() - 2; i >= 0; --i) {
 			if (debug) {
 				v.play();
@@ -670,7 +670,7 @@ namespace sibr {
 				}
 			}
 		}
-		return v.convertTo<T>();
+		return v.template convertTo<T>();
 	}
 
 	//SIBR_VIDEO_EXPORT sibr::Volume3u collapseLaplacianPyramidTemporal(const std::vector<sibr::Volume3u> & pyr, double shift = 0);
@@ -855,7 +855,7 @@ namespace sibr {
 
 	public:
 		Histogram(const Value & _min, const Value & _max, uint _numBins = 100)
-			: min(_min.cast<double>()), max(_max.cast<double>()), numBins(_numBins) {
+			: min(_min.template cast<double>()), max(_max.template cast<double>()), numBins(_numBins) {
 			Range diff = max - min;
 			scaling = numBins * diff.cwiseInverse();
 			bin_range = diff / numBins;
@@ -938,10 +938,10 @@ namespace sibr {
 
 		uint getModeIndice() const {
 			uint mode, mode_size = 0;
-			for (const auto & key_val : bins) {
-				if (key_val.second > mode_size) {
-					mode_size = key_val.second;
-					mode = key_val.first;
+			for (uint b = 0; b < bins.size(); ++b) {
+				if (bins[b] > mode_size) {
+					mode_size = bins[b];
+					mode = b;
 				}
 			}
 			return mode;

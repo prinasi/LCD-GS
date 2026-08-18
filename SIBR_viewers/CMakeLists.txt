@@ -9,8 +9,11 @@
 
 
 CMAKE_MINIMUM_REQUIRED(VERSION 3.16.3)
-set (CMAKE_SYSTEM_VERSION 10.0.15063.0 CACHE INTERNAL "Cmake system version" FORCE)
 PROJECT(sibr_projects)
+
+if(WIN32)
+    message(FATAL_ERROR "SIBR_Viewer is Linux-only in this repository; Windows is no longer supported.")
+endif()
 
 ## Check the cmake version
 set(REQUIRED_VERSION "3.16.0")
@@ -37,26 +40,10 @@ message(STATUS "SIBR version :\n BRANCH ${SIBR_CORE_BRANCH}\n COMMIT_HASH ${SIBR
 
 ## Allow C++11 + other flags
 include(CheckCXXCompilerFlag)
-get_filename_component(currentBuildTool ${CMAKE_BUILD_TOOL} NAME_WE)	# tool that can launch the native build system. returned value may be the full path
-if(${currentBuildTool} MATCHES "(msdev|devenv|nmake|MSBuild)")
-    add_definitions(/W3 /DNOMINMAX /MP -D_USE_MATH_DEFINES)# /D_ITERATOR_DEBUG_LEVEL=1 because you need all external DLl to compile with this flag too
-    set(CMAKE_CONFIGURATION_TYPES "RelWithDebInfo;Release;Debug" CACHE STRING "" FORCE)
-    set(CMAKE_CXX_STANDARD 14)
-	set(CMAKE_CXX_STANDARD_REQUIRED ON)
-	set(CMAKE_CXX_EXTENSIONS OFF)
-elseif(${currentBuildTool} MATCHES "(make|gmake)")
-    add_definitions("-Wall -Wno-unknown-pragmas -Wno-sign-compare -g -std=c++14 -D__forceinline=\"inline\ __attribute__((always_inline))\"")
-	# CHECK_CXX_COMPILER_FLAG("-std=gnu++11" COMPILER_SUPPORTS_CXX11)
-	# CHECK_CXX_COMPILER_FLAG("-std=gnu++0x" COMPILER_SUPPORTS_CXX0X)
-	# if(COMPILER_SUPPORTS_CXX11)
-	# 	add_definitions(-std=gnu++11)
-	# elseif(COMPILER_SUPPORTS_CXX0X)
-	# 	add_definitions(-std=gnu++0x)
-	# else()
-	# 	message(SEND_ERROR "The compiler ${CMAKE_CXX_COMPILER} has no C++14 support. Please use a different C++ compiler.")
-	# endif()
-elseif(APPLE) ## \todo TODO: do a better test and send error on unsupported c++14 compiler
+if(APPLE)
     add_definitions(-std=c++14 -stdlib=libc++)
+else()
+    add_definitions("-Wall -Wno-unknown-pragmas -Wno-sign-compare -g -std=c++17 -fpermissive -D__forceinline=\"inline\ __attribute__((always_inline))\"")
 endif()
 
 set(INSTALL_STANDALONE ON)
@@ -101,49 +88,20 @@ if(DEFINED CMAKE_BUILD_TYPE) ## for mono config type (make/nmake/ninja based)
 	set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_${CMAKE_BUILD_TYPE} 	${CMAKE_OUTPUT_BIN_${CMAKE_BUILD_TYPE}})
 	set(CMAKE_PDB_OUTPUT_DIRECTORY_${CMAKE_BUILD_TYPE} 		${CMAKE_OUTPUT_BIN_${CMAKE_BUILD_TYPE}})
 endif()
-foreach(CONFIG_TYPES ${CMAKE_CONFIGURATION_TYPES}) ## for multi config types (MSVC based)
-	string(TOUPPER ${CONFIG_TYPES} CONFIG_TYPES_UC)
-	if(${CONFIG_TYPES} MATCHES "Debug")
-		set(CMAKE_DEBUG_POSTFIX "_d")
-	elseif(${CONFIG_TYPES} MATCHES "RelWithDebInfo")
-		set(CMAKE_RELWITHDEBINFO_POSTFIX "_rwdi")
-	elseif(${CONFIG_TYPES} MATCHES "MinSizeRel")
-		set(CMAKE_MINSIZEREL_POSTFIX "_msr")
-	elseif(${CMAKE_BUILD_TYPE} MATCHES "Release")
-		set(CMAKE_RELEASE_POSTFIX "")
-	endif()
-
-	if(SEPARATE_CONFIGURATIONS)
-		SET(CMAKE_INSTALL_PREFIX_${CONFIG_TYPES_UC} ${CMAKE_INSTALL_ROOT}/${CONFIG_TYPES})
-	else()
-		SET(CMAKE_INSTALL_PREFIX_${CONFIG_TYPES_UC} ${CMAKE_INSTALL_ROOT})
-	endif()
-	
-	MESSAGE(STATUS "Install path for ${CONFIG_TYPES} set to ${CMAKE_INSTALL_PREFIX_${CONFIG_TYPES_UC}}.")
-	SET(CMAKE_OUTPUT_LIB_${CONFIG_TYPES_UC} 	${CMAKE_INSTALL_PREFIX_${CONFIG_TYPES_UC}}/lib)
-	SET(CMAKE_OUTPUT_BIN_${CONFIG_TYPES_UC} 	${CMAKE_INSTALL_PREFIX_${CONFIG_TYPES_UC}}/bin)
-
-	set(CMAKE_LIBRARY_OUTPUT_DIRECTORY_${CONFIG_TYPES_UC} 	${CMAKE_OUTPUT_LIB_${CONFIG_TYPES_UC}})
-	set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY_${CONFIG_TYPES_UC} 	${CMAKE_OUTPUT_LIB_${CONFIG_TYPES_UC}})
-	set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_${CONFIG_TYPES_UC} 	${CMAKE_OUTPUT_BIN_${CONFIG_TYPES_UC}})
-	set(CMAKE_PDB_OUTPUT_DIRECTORY_${CONFIG_TYPES_UC} 		${CMAKE_OUTPUT_BIN_${CONFIG_TYPES_UC}})
-endforeach()
 
 
 # Settings for RPATH
-if (NOT WIN32)
-	# Default config of Fedora at INRIA has no LD_LIBRARY_PATH (for security reasons I guess)
-	# So at least I had "./" in RPATH and found link paths
-	#set(CMAKE_SKIP_RPATH TRUE)
-	#SET(CMAKE_SKIP_BUILD_RPATH  FALSE)
-	SET(CMAKE_BUILD_WITH_INSTALL_RPATH TRUE)
+# Default config of Fedora at INRIA has no LD_LIBRARY_PATH (for security reasons I guess)
+# So at least I had "./" in RPATH and found link paths
+#set(CMAKE_SKIP_RPATH TRUE)
+#SET(CMAKE_SKIP_BUILD_RPATH  FALSE)
+SET(CMAKE_BUILD_WITH_INSTALL_RPATH TRUE)
 
-	SET(CMAKE_INSTALL_RPATH "$ORIGIN")
-	#SET(CMAKE_INSTALL_RPATH "./")
-	#SET(CMAKE_INSTALL_RPATH "./:/usr/lib64/:/usr/lib/:/usr/local/lib64/:/usr/local/lib/") # This one causes be a problem -> a "default" version of libGL (swrast) is located in /usr/lib64 and was selected instead of nvidia one (in /usr/lib64/nividia)
+SET(CMAKE_INSTALL_RPATH "$ORIGIN")
+#SET(CMAKE_INSTALL_RPATH "./")
+#SET(CMAKE_INSTALL_RPATH "./:/usr/lib64/:/usr/lib/:/usr/local/lib64/:/usr/local/lib/") # This one causes be a problem -> a "default" version of libGL (swrast) is located in /usr/lib64 and was selected instead of nvidia one (in /usr/lib64/nividia)
 
-	SET(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
-endif()
+SET(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
 
 
 set(SIBR_PROGRAMARGS "" CACHE STRING "Default program arguments used in Visual Studio target properties")

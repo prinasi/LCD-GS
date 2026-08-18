@@ -27,7 +27,7 @@ namespace sibr
 
 	static void glfwErrorCallback(int error, const char* description)
 	{
-		SIBR_ERR << description << std::endl;
+		SIBR_WRG << "GLFW error " << error << ": " << description << std::endl;
 	}
 
 	static void glErrorCallback(GLenum src, GLenum type, GLuint id, GLenum severity, GLsizei size, const GLchar* str, const void* user) {
@@ -249,14 +249,6 @@ namespace sibr
 		// IMPORTANT NOTE: if you got compatibility problem with old opengl function,
 		// try to load compat 3.2 instead of core 4.2
 
-		glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-		glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 5);
-		glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_COMPAT_PROFILE);
-		// or
-		//glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_COMPAT_PROFILE);
-		//glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-		//glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 2);
-
 		glfwWindowHint(GLFW_RED_BITS, 8);
 		glfwWindowHint(GLFW_GREEN_BITS, 8);
 		glfwWindowHint(GLFW_BLUE_BITS, 8);
@@ -268,13 +260,26 @@ namespace sibr
 			glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
 		}
 
-		_glfwWin = GLFWwindowptr(
-			glfwCreateWindow(
-				width, height, title.c_str(),
-				args.fullscreen ? glfwGetPrimaryMonitor() : NULL
-				, NULL ), 
-			glfwDestroyWindow
-		);
+		const int contextAttempts[][3] = {
+			{ 4, 5, GLFW_OPENGL_COMPAT_PROFILE },
+			{ 4, 5, GLFW_OPENGL_CORE_PROFILE },
+			{ 3, 3, GLFW_OPENGL_CORE_PROFILE },
+			{ 3, 2, GLFW_OPENGL_CORE_PROFILE }
+		};
+		for (const auto & attempt : contextAttempts) {
+			glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, attempt[0]);
+			glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, attempt[1]);
+			glfwWindowHint(GLFW_OPENGL_PROFILE, attempt[2]);
+			_glfwWin = GLFWwindowptr(
+				glfwCreateWindow(
+					width, height, title.c_str(),
+					args.fullscreen ? glfwGetPrimaryMonitor() : NULL
+					, NULL ),
+				glfwDestroyWindow
+			);
+			if (_glfwWin != nullptr)
+				break;
+		}
 
 		if (_glfwWin == nullptr)
 			SIBR_ERR << "failed to create a glfw window (is your graphics driver updated ?)" << std::endl;

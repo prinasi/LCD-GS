@@ -42,7 +42,7 @@ namespace sibr {
 		video.setCurrentFrame(0);
 		Volume3u volume(video.getNumFrames(), video.getResolution()[0], video.getResolution()[1]);
 		for (int t = 0; t < video.getNumFrames(); ++t) {
-			video.getCVvideo() >> volume.frame(t);
+			video.getCVvideo().read(volume.frame(t));
 		}
 		video.setCurrentFrame(currentFrame);
 		return volume;

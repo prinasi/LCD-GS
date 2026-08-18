@@ -285,7 +285,7 @@ namespace sibr
 		\return a reference to the voxel
 		*/
 		CellType & operator()(int x, int y, int z) {
-			return data[getCellId({ x,y,z })];
+			return data[getCellId(sibr::Vector3i(x, y, z))];
 		}
 
 		/** Get voxel at given integer 3D coordinates.
@@ -295,7 +295,7 @@ namespace sibr
 		\return a reference to the voxel
 		*/
 		const CellType & operator()(int x, int y, int z) const {
-			return data[getCellId({ x,y,z })];
+			return data[getCellId(sibr::Vector3i(x, y, z))];
 		}
 
 		/** Get voxel at given integer 3D coordinates.

@@ -68,7 +68,7 @@ namespace sibr
 		inline void			makeContextNull(void);
 
 		/** Flush the graphics pipeline and perform rendering, displaying the result in the abck buffer. */
-		inline void			swapBuffer(void);
+		void			swapBuffer(void);
 
 		/** Reset window settings to default.
 		 */

@@ -25,7 +25,7 @@ namespace sibr
 	class Timer
 	{
 	public:
-		typedef std::chrono::time_point<std::chrono::steady_clock> time_point;
+		typedef std::chrono::time_point<std::chrono::high_resolution_clock> time_point;
 		typedef std::chrono::nanoseconds nano;
 		typedef std::chrono::microseconds micro;
 		typedef std::chrono::milliseconds milli;
