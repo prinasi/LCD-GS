@@ -1,12 +1,12 @@
 # HDR-3DGS
 
-A research codebase for high dynamic range (HDR) novel view synthesis based on 3D Gaussian Splatting (3DGS), extended from [HDR-GS](https://arxiv.org/abs/2405.15125). It supports multiple Gaussian color representations (MLP color and LCD-GS luminance/chrominance decomposition), configurable luminance activation functions, and a unified training/evaluation pipeline that reports tonemapped PSNR/SSIM/LPIPS, rendering FPS, peak GPU memory, and training time.
+A research codebase for high dynamic range (HDR) novel view synthesis based on 3D Gaussian Splatting (3DGS), extended from [HDR-GS](https://arxiv.org/abs/2405.15125). It supports multiple Gaussian color representations (SH color and LCD-GS luminance/chrominance decomposition), configurable luminance activation functions, and a unified training/evaluation pipeline that reports tonemapped PSNR/SSIM/LPIPS, rendering FPS, peak GPU memory, and training time.
 
 ## Features
 
 - **HDR supervision**: scenes are trained against linear HDR (`.exr`) images; the loss is computed in mu-law tonemapped space (configurable via `use_tonemap_loss`).
 - **Two representations** (`--representation`):
-  - `3dgs` — MLP-based color field as in HDR-GS.
+  - `3dgs` — SH-based color field in 3DGS.
   - `lcdgs` — LCD-GS style decomposition into a luminance part plus color, which the activation is applied to.
 - **Luminance activations** (`--activation`): `exp` (default), `softplus`, `relu`.
 - **Config-driven**: every scene is fully described by a YAML file under `config/`; command-line flags override config values.
@@ -235,13 +235,4 @@ The full set of tunable parameters (learning rates, densification, max gaussians
 
 ## Acknowledgement and Citation
 
-This repository is built on top of [HDR-GS](https://arxiv.org/abs/2405.15125) and [3D Gaussian Splatting](https://github.com/graphdeco-inria/gaussian-splatting), and experiments with the LCD-GS representation. If you use this code, please cite HDR-GS:
-
-```bibtex
-@inproceedings{hdr_gs,
-  title={HDR-GS: Efficient High Dynamic Range Novel View Synthesis at 1000x Speed via Gaussian Splatting},
-  author={Yuanhao Cai and Zihao Xiao and Yixun Liang and Minghan Qin and Yulun Zhang and Xiaokang Yang and Yaoyao Liu and Alan Yuille},
-  booktitle={NeurIPS},
-  year={2024}
-}
-```
+This repository is built on top of [HDR-GS](https://arxiv.org/abs/2405.15125), and we thank for their excellent work!
