@@ -17,22 +17,24 @@ from utils.graphics_utils import fov2focal
 
 
 def loadCam(args, id, cam_info):
-    orig_w, orig_h = cam_info.image.shape[:2]
+    orig_h, orig_w = cam_info.image.shape[:2]
+
+    # Some EXRs (synthetic Blender renders) carry an alpha channel. It is NOT an object mask:
+    # alpha < 1 marks transparent/emissive regions (windows, glass) whose RGB is valid HDR
+    # radiance, so only RGB is used as ground truth and no alpha mask is applied.
+    # (The old `shape[1] == 4` check compared the image height, so the mask was never applied.)
+    image_rgb = torch.from_numpy(np.ascontiguousarray(cam_info.image[..., :3])).permute(2, 0, 1)
 
     if args.resolution != 1.0:
-        resolution = round(orig_w/args.resolution), round(orig_h/args.resolution)
+        resolution = round(orig_h/args.resolution), round(orig_w/args.resolution)  # (H, W) for F.interpolate
         resized_image_hdr = F.interpolate(
-            torch.tensor(cam_info.image).permute(2, 0, 1).unsqueeze(0), size=resolution, mode="bilinear", align_corners=False
+            image_rgb.unsqueeze(0), size=resolution, mode="bilinear", align_corners=False
         ).squeeze(0)
     else:
-        resized_image_hdr = torch.tensor(cam_info.image).permute(2, 0, 1)
+        resized_image_hdr = image_rgb
 
-    gt_image_hdr = resized_image_hdr[:3]
-    gt_image_hdr = gt_image_hdr / args.max_radiance
+    gt_image_hdr = resized_image_hdr / args.max_radiance
     loaded_mask = None
-
-    if resized_image_hdr.shape[1] == 4:
-        loaded_mask = resized_image_hdr[3:4, ...]
 
     return Camera(colmap_id=cam_info.uid, R=cam_info.R, T=cam_info.T, 
                   FoVx=cam_info.FovX, FoVy=cam_info.FovY, 

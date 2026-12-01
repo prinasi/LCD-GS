@@ -9,9 +9,11 @@ A research codebase for high dynamic range (HDR) novel view synthesis based on 3
   - `3dgs` — SH-based color field in 3DGS.
   - `lcdgs` — LCD-GS style decomposition into a luminance part plus color, which the activation is applied to.
 - **Luminance activations** (`--activation`): `exp` (default), `softplus`, `relu`.
+- **Directional luminance** (`--luminance_sh_degree 0-5`, `lcdgs` only): the luminance gets its own SH expansion, independent of the chromaticity SH degree (`--sh_degree`). `--chroma_norm paper|neutral` selects the chromaticity normalization (`paper`: `rgb / (sum + 1e-6)`; `neutral`, the default: exact normalization, grey at zero mass).
+- **Real captures**: COLMAP cameras may be `PINHOLE`, `SIMPLE_PINHOLE` or `SIMPLE_RADIAL`; off-center principal points and radial distortion are resampled to a centered pinhole on load, and EXRs may be an integer downsampling of the COLMAP frame. `dng_to_exr.py` converts Apple ProRAW DNGs to scene-linear EXRs.
 - **Config-driven**: every scene is fully described by a YAML file under `config/`; command-line flags override config values.
 - **One-command pipeline**: `single_train.sh` trains, evaluates, benchmarks FPS, and prints a comparable per-scene metric table (including a mean row).
-- **Full metrics**: tonemapped PSNR/SSIM/LPIPS on the test split, FPS benchmark (warmup + repeated timing), peak training memory, training time, and primitive count, saved to `metrics_summary.json`.
+- **Full metrics**: tonemapped PSNR/SSIM/LPIPS on the test split (each image normalized by its own peak, as in HDR-GS), plus shared-exposure PSNR/SSIM/LPIPS, luminance PSNR and chromaticity angle that keep brightness errors visible, FPS benchmark (warmup + repeated timing), peak training memory, training time, and primitive count, saved to `metrics_summary.json`.
 - **TensorBoard** logging of loss, number of gaussians, per-iteration time, learning rate, and evaluation metrics.
 
 ## Installation
@@ -113,7 +115,16 @@ data_hdr/
       ...
 ```
 
-The scene loader reads camera poses and the initial point cloud from `sparse/0/` and loads the HDR images from `exr/` (the `images/` folder is not used for supervision). If `points3D.ply` is missing it is generated automatically from `points3D.bin`. With `--eval`, the views are split into train/test by taking every `llffhold`-th view (LLFF convention) as the test set.
+The scene loader reads camera poses and the initial point cloud from `sparse/0/` (`.bin`, or `.txt` as a fallback) and loads the HDR images from `exr/` (the `images/` folder is not used for supervision; `--images <folder>` selects another HDR folder such as `exr_linear`). An EXR of `name.png` / `name_0.png` in COLMAP is looked up as `exr/name.exr`. Negative values (below the black level of raw captures) are clamped to zero. If `points3D.ply` is missing it is generated automatically from `points3D.bin`. With `--eval`, the views are split into train/test by taking every `llffhold`-th view (LLFF convention) as the test set.
+
+The data does not have to live inside the repository: `data_hdr` may be a symlink, or `single_train.sh --data_root /path/to/data_hdr` (or `DATA_ROOT=/path/to/data_hdr`) reads every scene from `<data_root>/<synthetic|real>/<scene>`.
+
+#### Adding your own real capture
+
+1. Reconstruct the scene with COLMAP from LDR images (e.g. the camera JPEGs/PNGs) and put the model in `<scene>/sparse/0`. Undistorted `PINHOLE` cameras (`colmap image_undistorter`) are the safest choice; `SIMPLE_RADIAL`/`SIMPLE_PINHOLE` models are resampled on load.
+2. Put one linear HDR `.exr` per view in `<scene>/exr/`, with the same geometry as `sparse/0` (same size, or an integer downsampling of it). For Apple ProRAW: `python dng_to_exr.py <scene> --output exr` (reads `<scene>/raw/*.dng`, needs `pip install tifffile imagecodecs`). If the images were undistorted for COLMAP, undistort the EXRs the same way.
+3. Copy a config, e.g. `cp config/real/desk.yaml config/real/<scene>.yaml`, and set `scene` and `source_path`.
+4. `bash single_train.sh real/<scene> 0` (the new config is picked up automatically, also by `real/all`).
 
 ## Usage
 
@@ -135,6 +146,12 @@ bash single_train.sh all 0 --test_iterations 30000
 
 # explicit output root
 bash single_train.sh real/desk 1 --model_path /data/experiments/hdr3dgs/desk
+
+# data outside the repository, called from any directory
+bash /path/to/LCD-GS/single_train.sh real/all 0 --data_root /data/data_hdr
+
+# LCD-GS with directional luminance (the "joint" setting of the HPC experiments)
+bash single_train.sh synthetic/all 0 --sh_degree 1 --luminance_sh_degree 1 --activation softplus --chroma_norm paper
 ```
 
 Positional arguments: one or more scene targets followed by the GPU id. Targets can be a plain synthetic scene name (`bear`), `synthetic/<scene>`, `real/<scene>`, `synthetic/all`, `real/all`, or `all`.
@@ -144,6 +161,8 @@ Useful options:
 | Option | Meaning |
 | --- | --- |
 | `--model_path PATH` | Exact output directory for one scene; output root for `*/all` targets (default: `output/abl/<representation>-<activation>`) |
+| `--data_root PATH` | Read scenes from `PATH/<synthetic\|real>/<scene>` instead of the config's `source_path` (default: `$DATA_ROOT` if set) |
+| `--source_path PATH` | Dataset directory of a single scene |
 | `--retrain` | Train again even if `metrics_summary.json` already exists |
 | `--python PATH` | Python executable (default: `python3` or `$PYTHON`) |
 | `--fps_warmup N` | Warmup passes before FPS timing (default: 2) |
@@ -152,7 +171,9 @@ Useful options:
 | `--skip_render_save` | Do not save full EXR test-set renders |
 | `--disable_tonemap_loss` | Train with the loss in linear space instead of tonemapped space |
 
-All remaining options are forwarded to `train.py` (e.g. `--representation lcdgs --activation exp`). For `*/all` targets, results are written to `<model_path>/<synthetic|real>/<scene>/metrics_summary.json`; scenes with a complete summary are skipped by default and still included in the table.
+All remaining options are forwarded to `train.py` (e.g. `--representation lcdgs --activation exp`) and to `eval_fps.py`, which ignores the training-only ones such as `--test_iterations`. For `*/all` targets, results are written to `<model_path>/<synthetic|real>/<scene>/metrics_summary.json`; scenes with a complete summary are skipped by default and still included in the table. A scene whose data is missing or whose training/evaluation fails is reported, the remaining scenes still run, and the script exits non-zero at the end.
+
+The script can be called from any directory: relative `--model_path`, `--data_root` and `--source_path` are taken relative to the calling directory, the configs' `source_path` relative to the repository. Without `--model_path`, results go to `output/abl/<representation>-<activation>[-sh<N>-lum<M>-warmup<K>]` in the repository.
 
 ### 2. Train only
 
@@ -166,7 +187,9 @@ python3 train.py --config config/real/desk.yaml --model_path output/desk --eval 
 python3 train.py --config config/bathroom.yaml --model_path output/bathroom_lcdgs --representation lcdgs --activation softplus
 ```
 
-Key arguments: `--config` (YAML path), `--model_path` (output dir, required), `--eval` (hold out a test split), `--test_iterations`, `--save_iterations`, `--load_path` (resume/pretrained), `--gpu_id`, `--use_tonemap_loss {True,False}`, `--representation`, `--activation`.
+Key arguments: `--config` (YAML path), `--model_path` (output dir, required), `--source_path` (overrides the config), `--images` (HDR folder, default `exr`), `--eval` (hold out a test split), `--test_iterations`, `--save_iterations`, `--load_path` (resume/pretrained), `--gpu_id`, `--use_tonemap_loss {True,False}`, `--representation`, `--activation`, `--sh_degree`, `--luminance_sh_degree`, `--chroma_norm {neutral,paper}`, `--seed`.
+
+Further LCD-GS options: `--luminance_sh_lr` (learning rate of the directional luminance coefficients, default: `luminance_lr`), `--luminance_warmup_iters N` (first N steps fit only the RGB sum), `--linear_init True` (initialize the Gaussians at the linearized SfM colors instead of a constant), `--val_hold N` (tuning split: drop the test views and report on every N-th training view).
 
 ### 3. Evaluate a trained model
 
@@ -175,7 +198,9 @@ python3 eval_fps.py --config config/bathroom.yaml --model_path output/bathroom -
     --fps_warmup 2 --fps_repeats 5 --fps_views 8
 ```
 
-Writes tonemapped metrics (PSNR/SSIM/LPIPS), FPS benchmarks, EXR test renders under `test_set_vis/`, and updates `metrics_summary.json`.
+Writes tonemapped metrics (PSNR/SSIM/LPIPS), FPS benchmarks, EXR test renders under `test_set_vis/`, and updates `metrics_summary.json`. The architecture (`representation`, `activation`, `chroma_norm`, SH degrees) is always taken from the model's `cfg_args`.
+
+`psnr`/`ssim`/`lpips` follow HDR-GS: render and ground truth are each divided by their own peak (when the ground truth exceeds 1) and mu-law tonemapped. `*_shared_exposure` use one exposure for both, `psnr_luminance` compares the RGB sums and `chroma_angle_deg` the RGB directions, so brightness and color errors stay visible; per-view values are under `test_views`. LPIPS uses the bundled `lpipsPyTorch` (AlexNet, v0.1, as in 3DGS) on the tonemapped `[0, 1]` images; its weights are downloaded into the torch hub cache on first use.
 
 ### 4. Render images (no metrics)
 
@@ -192,6 +217,20 @@ python3 metrics.py --model_paths output/bathroom output/abl/lcdgs-exp
 ```
 
 Reads `metrics_summary.json` for each model directory, prints a summary, and writes `results.json`.
+
+### 6. White balance a trained LCD-GS model
+
+```sh
+python3 white_balance.py -m output/abl/lcdgs-softplus/synthetic/bathroom --temperatures 3000 8000 --gains 1.2 1.0 0.8 --mode both
+```
+
+Renders linear EXRs with a chromaticity edit that keeps each Gaussian's RGB sum (`--mode preserve`) and/or plain channel gains (`--mode gain`). See the docstring of `white_balance.py`.
+
+### 7. Tests
+
+```sh
+python3 -m unittest discover -s tests
+```
 
 ## Output structure
 
@@ -231,7 +270,7 @@ lambda_dssim: 0.2
 random_background: False
 ```
 
-The full set of tunable parameters (learning rates, densification, max gaussians, `use_tonemap_loss`, `llffhold`, `max_radiance`, ...) is defined in `arguments/__init__.py` (`ModelParams`, `OptimizationParams`, `PipelineParams`); every parameter can also be set on the command line, which takes precedence over the config file.
+The full set of tunable parameters (learning rates, densification, max gaussians, `use_tonemap_loss`, `llffhold`, ...) is defined in `arguments/__init__.py` (`ModelParams`, `OptimizationParams`, `PipelineParams`); every parameter can also be set on the command line, which takes precedence over the config file.
 
 ## Acknowledgement and Citation
 

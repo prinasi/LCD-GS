@@ -10,6 +10,7 @@
 #
 
 from argparse import ArgumentParser, Namespace
+import ast
 import sys
 import os
 
@@ -43,6 +44,8 @@ def normalize_activation(value):
 
 def cli_override_keys(argv):
     overrides = set()
+    short_options = {"-s": "source_path", "-m": "model_path", "-i": "images",
+                     "-r": "resolution", "-w": "white_background"}
     index = 0
     while index < len(argv):
         token = argv[index]
@@ -51,6 +54,8 @@ def cli_override_keys(argv):
         if token.startswith("--") and len(token) > 2:
             key = token[2:].split("=", 1)[0].replace("-", "_")
             overrides.add(key)
+        elif token.split("=", 1)[0] in short_options:
+            overrides.add(short_options[token.split("=", 1)[0]])
         index += 1
     return overrides
 
@@ -86,7 +91,7 @@ class ParamGroup:
                 key = key[1:]
             t = type(value)
             value = value if not fill_none else None
-            arg_type = str if value is None else t
+            arg_type = str if t is type(None) else t
             if shorthand:
                 if t == bool:
                     group.add_argument("--" + key, ("-" + key[0:1]), nargs="?", const="True", default=value, type=str)
@@ -109,6 +114,9 @@ class ParamGroup:
 class ModelParams(ParamGroup): 
     def __init__(self, parser, sentinel: bool = False):
         self.sh_degree = 3
+        self.luminance_sh_degree = 0
+        # paper: rgb / (sum + 1e-6). neutral: exact normalization, grey where the sum is zero.
+        self.chroma_norm = "neutral"
         self.scene = ""
         self._source_path = ""
         self._model_path = ""
@@ -117,7 +125,11 @@ class ModelParams(ParamGroup):
         self._white_background = False
         self.data_device = "cuda"
         self.dataset_type = "real_llff"
+        # Initialize Gaussians at the linear radiance of the SfM points, inverting the color activation.
+        self.linear_init = False
         self.llffhold = 5
+        # > 0: drop the test views and report on every val_hold-th training view (tuning runs).
+        self.val_hold = 0
         self.eval = False
 
         self.render_video = True
@@ -166,26 +178,27 @@ class OptimizationParams(ParamGroup):
         self.use_tonemap_loss = True
 
         self.luminance_lr = 0.05
+        # Angular luminance coefficients. Negative: same as luminance_lr.
+        self.luminance_sh_lr = -1.0
+        self.luminance_warmup_iters = 0
+        self.seed = 0
         super().__init__(parser, "Optimization Parameters")
 
 
+def read_saved_model_args(model_path):
+    path = os.path.join(model_path or "", "cfg_args")
+    if not os.path.isfile(path):
+        return {}
+    with open(path, encoding="utf-8") as cfg_file:
+        node = ast.parse(cfg_file.read(), mode="eval").body
+    if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name) or node.func.id != "Namespace":
+        raise ValueError(f"Invalid model configuration in {path}")
+    return {kw.arg: ast.literal_eval(kw.value) for kw in node.keywords}
+
+
 def get_combined_args(parser : ArgumentParser):
-    cmdlne_string = sys.argv[1:]
-    cfgfile_string = "Namespace()"
-    args_cmdline = parser.parse_args(cmdlne_string)
-
-    try:
-        cfgfilepath = os.path.join(args_cmdline.model_path, "cfg_args")
-        print("Looking for config file in", cfgfilepath)
-        with open(cfgfilepath) as cfg_file:
-            print("Config file found: {}".format(cfgfilepath))
-            cfgfile_string = cfg_file.read()
-    except TypeError:
-        print("Config file not found at")
-        pass
-    args_cfgfile = eval(cfgfile_string)
-
-    merged_dict = vars(args_cfgfile).copy()
+    args_cmdline = parser.parse_args()
+    merged_dict = read_saved_model_args(args_cmdline.model_path)
     for k,v in vars(args_cmdline).items():
         if v != None:
             merged_dict[k] = v

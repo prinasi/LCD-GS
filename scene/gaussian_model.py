@@ -9,6 +9,7 @@
 # For inquiries contact  george.drettakis@inria.fr
 #
 
+import math
 import torch
 import numpy as np
 from utils.general_utils import inverse_sigmoid, get_expon_lr_func, build_rotation
@@ -16,7 +17,7 @@ from torch import nn
 import os
 from utils.system_utils import mkdir_p
 from plyfile import PlyData, PlyElement
-from utils.sh_utils import RGB2SH
+from utils.sh_utils import RGB2SH, eval_sh
 from simple_knn._C import distCUDA2
 from utils.graphics_utils import BasicPointCloud
 from utils.general_utils import strip_symmetric, build_scaling_rotation
@@ -47,13 +48,23 @@ class GaussianModel:
         self.rotation_activation = torch.nn.functional.normalize
         self.color_activation = activation_map[self.activation_name]
 
-    def __init__(self, sh_degree : int, representation: str = "lcdgs", activation: str = "exp"):
+    def __init__(self, sh_degree : int, representation: str = "lcdgs", activation: str = "exp",
+                 luminance_sh_degree: int = 0, chroma_norm: str = "neutral"):
+        if luminance_sh_degree not in range(6):
+            raise ValueError("luminance_sh_degree must be between 0 and 5")
+        if luminance_sh_degree and representation != "lcdgs":
+            raise ValueError("Directional luminance requires the lcdgs representation")
         self.active_sh_degree = 0
         self.max_sh_degree = sh_degree
+        if chroma_norm not in ("paper", "neutral"):
+            raise ValueError("chroma_norm must be paper or neutral")
+        self.luminance_sh_degree = luminance_sh_degree
+        self.chroma_norm = chroma_norm
         self.representation = representation
         self.activation_name = activation
         self._xyz = torch.empty(0)
         self._lum = torch.empty(0)
+        self._lum_rest = torch.empty(0)
         self._features_dc = torch.empty(0)
         self._features_rest = torch.empty(0)
         self._scaling = torch.empty(0)
@@ -71,7 +82,7 @@ class GaussianModel:
         return (
             self.active_sh_degree,
             self._xyz,
-            self._lum,
+            (self._lum, self._lum_rest) if self.luminance_sh_degree else self._lum,
             self._features_dc,
             self._features_rest,
             self._scaling,
@@ -89,7 +100,7 @@ class GaussianModel:
             (
                 self.active_sh_degree,
                 self._xyz,
-                self._lum,
+                lum,
                 self._features_dc,
                 self._features_rest,
                 self._scaling,
@@ -116,9 +127,17 @@ class GaussianModel:
                 opt_dict,
                 self.spatial_lr_scale,
             ) = model_args
-            self._lum = torch.zeros((self._xyz.shape[0], 1), device="cuda")
+            lum = torch.zeros((self._xyz.shape[0], 1), device="cuda")
         else:
             raise ValueError(f"Unexpected checkpoint format with {len(model_args)} entries")
+        if isinstance(lum, tuple):
+            self._lum, self._lum_rest = lum
+        elif lum.shape[1] == 1:
+            self._lum, self._lum_rest = lum, lum.new_zeros((len(lum), 0))
+        else:
+            raise ValueError("Checkpoint stores directional luminance as one tensor, from before luminance_sh_lr")
+        self.luminance_sh_degree = self._degree_from_count(1 + self._lum_rest.shape[1])
+        self.max_sh_degree = self._degree_from_count(1 + self._features_rest.shape[1])
         self.training_setup(training_args)
         self.xyz_gradient_accum = xyz_gradient_accum
         self.denom = denom
@@ -142,7 +161,22 @@ class GaussianModel:
 
     @property
     def get_lum(self):
-        return self._lum
+        """Raw luminance parameters, with the view-independent offset in column zero."""
+        return torch.cat((self._lum, self._lum_rest), dim=1) if self.luminance_sh_degree else self._lum
+
+    @staticmethod
+    def _degree_from_count(count):
+        order = math.isqrt(count)
+        if not 1 <= order <= 6 or order * order != count:
+            raise ValueError(f"Invalid SH coefficient count: {count}")
+        return order - 1
+
+    def luminance(self, directions):
+        """Evaluate one nonnegative linear RGB sum per Gaussian and unit view direction."""
+        raw = self.get_lum
+        if self.luminance_sh_degree:
+            raw = eval_sh(self.luminance_sh_degree, raw.unsqueeze(1), directions, dc_scale=1)
+        return self.color_activation(raw)
 
     @property
     def get_features(self):
@@ -161,6 +195,14 @@ class GaussianModel:
         if self.active_sh_degree < self.max_sh_degree:
             self.active_sh_degree += 1
 
+    def inverse_color_activation(self, value):
+        """Raw parameter whose color activation equals a positive value."""
+        if self.activation_name == "exp":
+            return value.log()
+        if self.activation_name == "softplus":
+            return value + torch.log(-torch.expm1(-value))
+        return value
+
     def _initial_luminance_value(self):
         if self.activation_name == "exp":
             return 0.0
@@ -170,10 +212,16 @@ class GaussianModel:
             return 1.0
         raise ValueError(f"Unsupported activation '{self.activation_name}'")
 
-    def create_from_pcd(self, pcd : BasicPointCloud, spatial_lr_scale : float, W = 256):
+    def create_from_pcd(self, pcd : BasicPointCloud, spatial_lr_scale : float, W = 256, linear_init = False):
         self.spatial_lr_scale = spatial_lr_scale
         fused_point_cloud = torch.tensor(np.asarray(pcd.points)).float().cuda()
-        fused_color = RGB2SH(torch.tensor(np.asarray(pcd.colors)).float().cuda())
+        rgb = torch.tensor(np.asarray(pcd.colors)).float().cuda()
+        if not linear_init:
+            fused_color = RGB2SH(rgb)
+        elif self.uses_luminance:
+            fused_color = RGB2SH(rgb / rgb.sum(dim=1, keepdim=True))
+        else:
+            fused_color = RGB2SH(self.inverse_color_activation(rgb))
         features = torch.zeros((fused_color.shape[0], 3, (self.max_sh_degree + 1) ** 2)).float().cuda()
         features[:, :3, 0] = fused_color
         features[:, 3:, 1:] = 0.0
@@ -195,10 +243,15 @@ class GaussianModel:
         self._opacity = nn.Parameter(opacities.requires_grad_(True))
         self.max_radii2D = torch.zeros((self.get_xyz.shape[0]), device="cuda")
         if self.uses_luminance:
-            lum_init = self._initial_luminance_value()
-            self._lum = nn.Parameter(torch.full((fused_color.shape[0], 1), lum_init, device="cuda").requires_grad_(True))
+            if linear_init:
+                lum = self.inverse_color_activation(rgb.sum(dim=1, keepdim=True))
+            else:
+                lum = fused_color.new_full((len(fused_color), 1), self._initial_luminance_value())
+            self._lum = nn.Parameter(lum.contiguous())
+            self._lum_rest = nn.Parameter(fused_color.new_zeros((len(fused_color), (self.luminance_sh_degree + 1) ** 2 - 1)))
         else:
             self._lum = torch.zeros((fused_color.shape[0], 1), device="cuda")
+            self._lum_rest = self._lum[:, 1:]
 
     def training_setup(self, training_args):
         self.percent_dense = training_args.percent_dense
@@ -215,6 +268,8 @@ class GaussianModel:
         ]
         if self.uses_luminance:
             l.append({'params': [self._lum], 'lr': training_args.luminance_lr, "name": "luminance"})
+        if self.luminance_sh_degree:
+            l.append({'params': [self._lum_rest], 'lr': self.luminance_sh_lr(training_args), "name": "luminance_rest"})
 
         self.optimizer = torch.optim.Adam(l, lr=0.0, eps=1e-15)
         self.xyz_scheduler_args = get_expon_lr_func(lr_init=training_args.position_lr_init*self.spatial_lr_scale,
@@ -222,6 +277,11 @@ class GaussianModel:
                                                     lr_delay_mult=training_args.position_lr_delay_mult,
                                                     max_steps=training_args.position_lr_max_steps)
         
+    @staticmethod
+    def luminance_sh_lr(training_args):
+        rate = training_args.luminance_sh_lr
+        return training_args.luminance_lr if rate < 0 else rate
+
     def update_learning_rate(self, iteration):
         ''' Learning rate scheduling per step '''
         for param_group in self.optimizer.param_groups:
@@ -244,6 +304,7 @@ class GaussianModel:
             l.append('rot_{}'.format(i))
         if self.uses_luminance:
             l.append('lum')
+            l.extend(f'lum_sh_{i}' for i in range(1, self.get_lum.shape[1]))
         return l
 
     def save_ply(self, path):
@@ -259,12 +320,11 @@ class GaussianModel:
 
         dtype_full = [(attribute, 'f4') for attribute in self.construct_list_of_attributes()]
 
-        elements = np.empty(xyz.shape[0], dtype=dtype_full)
         attributes = [xyz, normals, f_dc, f_rest, opacities, scale, rotation]
         if self.uses_luminance:
-            attributes.append(self._lum.detach().cpu().numpy())
-        attributes = np.concatenate(attributes, axis=1)
-        elements[:] = list(map(tuple, attributes))
+            attributes.append(self.get_lum.detach().cpu().numpy())
+        attributes = np.ascontiguousarray(np.concatenate(attributes, axis=1), dtype=np.float32)
+        elements = attributes.view(dtype_full).reshape(-1)
         el = PlyElement.describe(elements, 'vertex')
         PlyData([el]).write(path)
 
@@ -288,7 +348,9 @@ class GaussianModel:
 
         extra_f_names = [p.name for p in plydata.elements[0].properties if p.name.startswith("f_rest_")]
         extra_f_names = sorted(extra_f_names, key = lambda x: int(x.split('_')[-1]))
-        assert len(extra_f_names)==3*(self.max_sh_degree + 1) ** 2 - 3
+        if len(extra_f_names) % 3:
+            raise ValueError("Incomplete RGB SH coefficients in point cloud")
+        self.max_sh_degree = self._degree_from_count(1 + len(extra_f_names) // 3)
         features_extra = np.zeros((xyz.shape[0], len(extra_f_names)))
         for idx, attr_name in enumerate(extra_f_names):
             features_extra[:, idx] = np.asarray(plydata.elements[0][attr_name])
@@ -312,9 +374,16 @@ class GaussianModel:
         if self.uses_luminance:
             if lum is None:
                 lum = np.zeros((xyz.shape[0], 1), dtype=np.float32)
-            self._lum = nn.Parameter(torch.tensor(lum, dtype=torch.float, device="cuda").requires_grad_(True))
+            lum_names = [name for name in plydata.elements[0].data.dtype.names if name.startswith("lum_sh_")]
+            self.luminance_sh_degree = self._degree_from_count(1 + len(lum_names))
+            if lum_names:
+                lum = np.column_stack([lum] + [plydata.elements[0][f"lum_sh_{i}"]
+                                                for i in range(1, len(lum_names) + 1)])
+            self._lum = nn.Parameter(torch.tensor(lum[:, :1], dtype=torch.float, device="cuda").requires_grad_(True))
+            self._lum_rest = nn.Parameter(torch.tensor(lum[:, 1:], dtype=torch.float, device="cuda").requires_grad_(True))
         else:
             self._lum = torch.zeros((xyz.shape[0], 1), dtype=torch.float, device="cuda")
+            self._lum_rest = self._lum[:, 1:]
         self._features_dc = nn.Parameter(torch.tensor(features_dc, dtype=torch.float, device="cuda").transpose(1, 2).contiguous().requires_grad_(True))
         self._features_rest = nn.Parameter(torch.tensor(features_extra, dtype=torch.float, device="cuda").transpose(1, 2).contiguous().requires_grad_(True))
         self._opacity = nn.Parameter(torch.tensor(opacities, dtype=torch.float, device="cuda").requires_grad_(True))
@@ -366,6 +435,7 @@ class GaussianModel:
             self._lum = optimizable_tensors["luminance"]
         else:
             self._lum = self._lum[valid_points_mask]
+        self._lum_rest = optimizable_tensors.get("luminance_rest", self._lum[:, 1:])
         self._features_dc = optimizable_tensors["f_dc"]
         self._features_rest = optimizable_tensors["f_rest"]
         self._opacity = optimizable_tensors["opacity"]
@@ -409,14 +479,16 @@ class GaussianModel:
             "rotation": new_rotation,
         }
         if self.uses_luminance:
-            d["luminance"] = new_luminance
+            d["luminance"] = new_luminance[:, :1]
+            d["luminance_rest"] = new_luminance[:, 1:]
 
         optimizable_tensors = self.cat_tensors_to_optimizer(d)
         self._xyz = optimizable_tensors["xyz"]
         if self.uses_luminance:
             self._lum = optimizable_tensors["luminance"]
         else:
-            self._lum = torch.cat((self._lum, new_luminance), dim=0)
+            self._lum = torch.cat((self._lum, new_luminance[:, :1]), dim=0)
+        self._lum_rest = optimizable_tensors.get("luminance_rest", self._lum[:, 1:])
         self._features_dc = optimizable_tensors["f_dc"]
         self._features_rest = optimizable_tensors["f_rest"]
         self._opacity = optimizable_tensors["opacity"]
@@ -461,7 +533,7 @@ class GaussianModel:
         samples = torch.normal(mean=means, std=stds)
         rots = build_rotation(self._rotation[selected_pts_mask]).repeat(N,1,1)
         new_xyz = torch.bmm(rots, samples.unsqueeze(-1)).squeeze(-1) + self.get_xyz[selected_pts_mask].repeat(N, 1)
-        new_lum = self._lum[selected_pts_mask].repeat(N, 1)
+        new_lum = self.get_lum[selected_pts_mask].repeat(N, 1)
         new_scaling = self.scaling_inverse_activation(self.get_scaling[selected_pts_mask].repeat(N,1) / (0.8*N))
         new_rotation = self._rotation[selected_pts_mask].repeat(N,1)
         new_features_dc = self._features_dc[selected_pts_mask].repeat(N,1,1)
@@ -484,7 +556,7 @@ class GaussianModel:
             return
         
         new_xyz = self._xyz[selected_pts_mask]
-        new_lum = self._lum[selected_pts_mask]
+        new_lum = self.get_lum[selected_pts_mask]
         new_features_dc = self._features_dc[selected_pts_mask]
         new_features_rest = self._features_rest[selected_pts_mask]
         new_opacities = self._opacity[selected_pts_mask]

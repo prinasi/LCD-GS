@@ -42,7 +42,8 @@ def render_sets(dataset : ModelParams, iteration : int, pipeline : PipelineParam
     with torch.no_grad():
 
         # 实例化模型并加载数据集
-        gaussians = GaussianModel(dataset.sh_degree, representation=dataset.representation, activation=dataset.activation)
+        gaussians = GaussianModel(dataset.sh_degree, representation=dataset.representation, activation=dataset.activation,
+                                  chroma_norm=getattr(dataset, "chroma_norm", None) or "neutral")
         scene = Scene(dataset, gaussians, load_iteration=iteration, shuffle=False)
 
         # 设置背景颜色

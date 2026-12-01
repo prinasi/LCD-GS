@@ -67,7 +67,7 @@ C5 = [
 ]
 
 
-def eval_sh(deg, sh, dirs):
+def eval_sh(deg, sh, dirs, dc_scale=C0):
     """
     Evaluate spherical harmonics at unit directions
     using hardcoded SH polynomials.
@@ -84,7 +84,8 @@ def eval_sh(deg, sh, dirs):
     coeff = (deg + 1) ** 2
     assert sh.shape[-1] >= coeff
 
-    result = C0 * sh[..., 0]
+    # LCD luminance stores the direction-independent offset directly.
+    result = sh[..., 0] if dc_scale == 1 else dc_scale * sh[..., 0]
     if deg > 0:
         x, y, z = dirs[..., 0:1], dirs[..., 1:2], dirs[..., 2:3]
         result = (result -

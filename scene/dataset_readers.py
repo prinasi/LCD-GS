@@ -16,6 +16,7 @@ from scene.colmap_loader import read_extrinsics_text, read_intrinsics_text, qvec
     read_extrinsics_binary, read_intrinsics_binary, read_points3D_binary, read_points3D_text
 from utils.graphics_utils import getWorld2View2, focal2fov
 import numpy as np
+import torch
 from plyfile import PlyData, PlyElement
 from scene.gaussian_model import BasicPointCloud
 
@@ -65,37 +66,108 @@ def getNerfppNorm(cam_info):
     return {"translate": translate, "radius": radius}
 
 
-def readColmapCameras(cam_extrinsics, cam_intrinsics: dict, basedir):
+def check_image_matches_camera(image, intr):
+    """The image must be the camera's frame, optionally area-downsampled by an integer factor
+    (dng_to_exr.py --factor crops to a multiple of the factor, hence floor). Anything else, e.g. the
+    4032x3024 distorted capture paired with a 4010x3007 undistorted PINHOLE model, would silently use
+    the wrong field of view and geometry."""
+    rows, cols = image.shape[:2]
+    factor = max(1, round(intr.width / cols))
+    if (cols not in (intr.width // factor, -(-intr.width // factor))
+            or rows not in (intr.height // factor, -(-intr.height // factor))):
+        raise ValueError(
+            f"Image size {cols}x{rows} does not match COLMAP camera {intr.id} ({intr.model} "
+            f"{intr.width}x{intr.height}) or an integer downsampling of it. The images and sparse/0 "
+            f"must come from the same (distorted or undistorted) geometry.")
+
+
+def centered_pinhole(image, intr):
+    """Resample an image to a pinhole camera whose principal point is the image center.
+
+    The renderer only knows a field of view, so an off-center principal point or radial distortion
+    would misplace every pixel. The crop is the largest one centered on the principal point that stays
+    inside the source. Returns (image, width, height) with the size in the units of the camera model.
+    """
+    check_image_matches_camera(image, intr)
+    if intr.model == "PINHOLE":
+        fx, fy, cx, cy = intr.params
+        k = 0.0
+    else:
+        fx, cx, cy = intr.params[:3]
+        fy = fx
+        k = intr.params[3] if intr.model == "SIMPLE_RADIAL" else 0.0
+    if k == 0 and abs(cx - intr.width / 2) < 0.01 and abs(cy - intr.height / 2) < 0.01:
+        return image, intr.width, intr.height
+    rows, cols = image.shape[:2]
+    sx, sy = intr.width / cols, intr.height / rows
+    half_w, half_h = min(cx, intr.width - cx), min(cy, intr.height - cy)
+    shrink = 1.0 / (1.0 + max(k, 0.0) * ((half_w / fx) ** 2 + (half_h / fy) ** 2))
+    # Multiples of four keep the later halving exact.
+    out_w, out_h = int(2 * half_w * shrink / sx) // 4 * 4, int(2 * half_h * shrink / sy) // 4 * 4
+    x = (np.arange(out_w) + 0.5 - out_w / 2) * sx / fx
+    y = (np.arange(out_h) + 0.5 - out_h / 2) * sy / fy
+    x, y = np.meshgrid(x, y)
+    radial = 1.0 + k * (x ** 2 + y ** 2)
+    grid = np.stack([2 * (fx * x * radial + cx) / intr.width - 1,
+                     2 * (fy * y * radial + cy) / intr.height - 1], axis=-1).astype(np.float32)
+    source = torch.from_numpy(image).permute(2, 0, 1)[None]
+    resampled = torch.nn.functional.grid_sample(source, torch.from_numpy(grid)[None], mode="bilinear",
+                                                padding_mode="border", align_corners=False)
+    return resampled[0].permute(1, 2, 0).numpy(), out_w * sx, out_h * sy
+
+
+def radiance_folder(basedir, images="exr"):
+    """Folder of HDR images. There is no fallback, so a model is never scored against different ground truth."""
+    folder = os.path.join(basedir, images)
+    if not os.path.isdir(folder):
+        hint = ""
+        if os.path.isdir(os.path.join(basedir, "exr_linear")):
+            hint = " (this scene has exr_linear: pass --images exr_linear)"
+        raise FileNotFoundError(f"HDR images not found: {folder}{hint}")
+    return folder
+
+
+def srgb_to_linear(x):
+    return np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)
+
+
+def linear_point_colors(pcd, train_cam_infos):
+    """SfM colors come from a gamma-encoded, differently exposed JPEG. Invert sRGB and match the images' median."""
+    colors = srgb_to_linear(pcd.colors)
+    weights = np.array([0.2126, 0.7152, 0.0722])
+    target = np.median(np.concatenate([(cam.image[::16, ::16, :3] @ weights).ravel() for cam in train_cam_infos]))
+    gain = target / max(np.median(colors @ weights), 1e-6)
+    return pcd._replace(colors=np.maximum(colors * gain, 1e-5))
+
+
+def readColmapCameras(cam_extrinsics, cam_intrinsics: dict, basedir, images="exr"):
     cam_infos = []
+    exr_folder = radiance_folder(basedir, images)
     
     for key in cam_extrinsics:
         extr = cam_extrinsics[key]
         intr = cam_intrinsics[extr.camera_id]
         exr_name = os.path.splitext(extr.name)[0].split("_")[0] + ".exr"
 
-        height = intr.height
-        width = intr.width
-        uid = intr.id
-        
+        uid = extr.id  # per image; intr.id is the shared camera id (1 for every image here)
+
         R = np.transpose(qvec2rotmat(extr.qvec))
         T = np.array(extr.tvec)
 
-        if intr.model == "SIMPLE_PINHOLE" or intr.model == "SIMPLE_RADIAL":
-            focal_length_x = intr.params[0]
-            FovY = focal2fov(focal_length_x, height)
-            FovX = focal2fov(focal_length_x, width)
-        elif intr.model == "PINHOLE":
-            focal_length_x = intr.params[0]
-            focal_length_y = intr.params[1]
-            FovY = focal2fov(focal_length_y, height)
-            FovX = focal2fov(focal_length_x, width)
-        else:
-            assert False, "Colmap camera model not handled: only undistorted datasets (PINHOLE or SIMPLE_PINHOLE cameras) supported!"
-
-        exr_folder = os.path.join(basedir, "exr")
         image_hdr_path = os.path.join(exr_folder, exr_name)
         image_hdr_name = os.path.basename(image_hdr_path).split(".")[0]
-        image_hdr = pyexr.read(image_hdr_path).astype(np.float32)
+        # Raw captures have slightly negative values below the black level. The tonemap needs x >= 0.
+        image_hdr = np.maximum(pyexr.read(image_hdr_path).astype(np.float32), 0)
+
+        if intr.model == "SIMPLE_PINHOLE" or intr.model == "SIMPLE_RADIAL":
+            focal_length_x = focal_length_y = intr.params[0]
+        elif intr.model == "PINHOLE":
+            focal_length_x, focal_length_y = intr.params[:2]
+        else:
+            assert False, "Colmap camera model not handled: use PINHOLE, SIMPLE_PINHOLE or SIMPLE_RADIAL"
+        image_hdr, width, height = centered_pinhole(image_hdr, intr)
+        FovY = focal2fov(focal_length_y, height)
+        FovX = focal2fov(focal_length_x, width)
 
         cam_info = CameraInfo(uid=uid, R=R, T=T, FovY=FovY, FovX=FovX, image=image_hdr, image_path=image_hdr_path,
                                 image_name=image_hdr_name, width=width, height=height)
@@ -131,7 +203,7 @@ def storePly(path, xyz, rgb):
     ply_data.write(path)
 
 
-def readColmapSceneInfo(path, eval, llffhold: int = 5):
+def readColmapSceneInfo(path, eval, llffhold: int = 5, val_hold: int = 0, images: str = "exr", linear_init: bool = False):
     try:
         cameras_extrinsic_file = os.path.join(path, f"sparse/0", "images.bin")
         cameras_intrinsic_file = os.path.join(path, f"sparse/0", "cameras.bin")
@@ -143,7 +215,7 @@ def readColmapSceneInfo(path, eval, llffhold: int = 5):
         cam_extrinsics = read_extrinsics_text(cameras_extrinsic_file)
         cam_intrinsics = read_intrinsics_text(cameras_intrinsic_file)
 
-    cam_infos_unsorted = readColmapCameras(cam_extrinsics=cam_extrinsics, cam_intrinsics=cam_intrinsics, basedir=path)
+    cam_infos_unsorted = readColmapCameras(cam_extrinsics=cam_extrinsics, cam_intrinsics=cam_intrinsics, basedir=path, images=images)
     cam_infos = sorted(cam_infos_unsorted.copy(), key = lambda x : x.image_name)
 
     if eval:
@@ -155,6 +227,11 @@ def readColmapSceneInfo(path, eval, llffhold: int = 5):
                 i_test.append(i)
             else:
                 i_train.append(i)
+
+        if val_hold:
+            # Tuning split: the test views are neither trained on nor reported.
+            i_test = i_train[val_hold - 1::val_hold]
+            i_train = [i for i in i_train if i not in i_test]
 
         i_train = np.sort(np.array(i_train).reshape([-1]))
         i_test = np.sort(np.array(i_test).reshape([-1]))
@@ -187,6 +264,8 @@ def readColmapSceneInfo(path, eval, llffhold: int = 5):
         storePly(ply_path, xyz, rgb)
 
     pcd = fetchPly(ply_path)
+    if linear_init:
+        pcd = linear_point_colors(pcd, train_cam_infos)
     scene_info = SceneInfo(point_cloud=pcd,
                            train_cameras=train_cam_infos,
                            test_cameras=test_cam_infos,

@@ -25,12 +25,15 @@ class Scene:
 
     def __init__(self, args: ModelParams, gaussians: GaussianModel, exp_logger=None, load_path="", load_iteration=None, shuffle=True):
         self.model_path = args.model_path
+        # argparse keeps booleans as strings here.
+        self.linear_init = str(getattr(args, "linear_init", False)).lower() == "true"
         self.loaded_iter = None
         self.gaussians = gaussians
 
         print(args.source_path)
         if os.path.exists(os.path.join(args.source_path, "sparse")):
-            scene_info = readColmapSceneInfo(args.source_path, args.eval, args.llffhold)
+            scene_info = readColmapSceneInfo(args.source_path, args.eval, args.llffhold, getattr(args, "val_hold", None) or 0,
+                                             getattr(args, "images", None) or "exr", self.linear_init)
         else:
             assert False, "Could not recognize scene type!"
 
@@ -74,7 +77,7 @@ class Scene:
             self.gaussians.load_ply(point_cloud_path)
             print("Loading trained model at iteration {}".format(self.loaded_iter))
         else:
-            self.gaussians.create_from_pcd(scene_info.point_cloud, self.cameras_extent)
+            self.gaussians.create_from_pcd(scene_info.point_cloud, self.cameras_extent, linear_init=self.linear_init)
 
     def save(self, iteration):
         point_cloud_path = os.path.join(self.model_path, "point_cloud/iteration_{}".format(iteration))

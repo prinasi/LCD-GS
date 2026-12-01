@@ -60,7 +60,12 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
     exp_logger.info("Pipeline parameters: {}".format(vars(pipe)))
 
     opt.use_tonemap_loss = parse_bool(opt.use_tonemap_loss)
-    gaussians = GaussianModel(dataset.sh_degree, representation=dataset.representation, activation=dataset.activation)
+    gaussians = GaussianModel(dataset.sh_degree, representation=dataset.representation, activation=dataset.activation,
+                              luminance_sh_degree=dataset.luminance_sh_degree, chroma_norm=dataset.chroma_norm)
+    if not 0 <= opt.luminance_warmup_iters <= max(0, opt.iterations - 2):
+        raise ValueError("luminance_warmup_iters must leave at least one joint optimizer update")
+    if opt.luminance_warmup_iters and not gaussians.uses_luminance:
+        raise ValueError("Luminance warmup requires the lcdgs representation")
     scene = Scene(dataset, gaussians, exp_logger, load_path=args.load_path)
     gaussians.training_setup(opt)
     if checkpoint:
@@ -116,13 +121,18 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
             pipe.debug = True
 
         bg = torch.rand(3, device="cuda") if opt.random_background else background
-        render_pkg = render(viewpoint_cam, gaussians, pipe, bg, iteration=iteration)
+        luminance_only = iteration <= opt.luminance_warmup_iters
+        render_pkg = render(viewpoint_cam, gaussians, pipe, bg, iteration=iteration, luminance_only=luminance_only)
 
         image_hdr = render_pkg["render"]
         viewspace_point_tensor, visibility_filter, radii = render_pkg["viewspace_points"], render_pkg["visibility_filter"], render_pkg["radii"]
 
         # Loss
         gt_image_hdr = viewpoint_cam.original_image.to("cuda")
+        if luminance_only:
+            # Linear RGB sums commute with alpha compositing. Sum before tonemapping.
+            image_hdr = image_hdr.sum(dim=0, keepdim=True)
+            gt_image_hdr = gt_image_hdr.sum(dim=0, keepdim=True)
         if opt.use_tonemap_loss:
             image_hdr = tonemap(image_hdr)
             gt_image_hdr = tonemap(gt_image_hdr)
@@ -166,7 +176,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
                 scene.save(iteration)
 
             # Densification
-            if iteration < opt.densify_until_iter:
+            if iteration < min(opt.densify_until_iter, opt.iterations):
                 # Keep track of max radii in image-space for pruning
                 gaussians.max_radii2D[visibility_filter] = torch.max(gaussians.max_radii2D[visibility_filter], radii[visibility_filter])
                 gaussians.add_densification_stats(viewspace_point_tensor, visibility_filter)
@@ -200,6 +210,14 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
         "representation": dataset.representation,
         "activation": dataset.activation,
         "training_time_s": float(training_time_s),
+        "sh_degree": gaussians.max_sh_degree,
+        "luminance_sh_degree": gaussians.luminance_sh_degree,
+        "luminance_warmup_iters": opt.luminance_warmup_iters,
+        "luminance_lr": opt.luminance_lr,
+        "luminance_sh_lr": gaussians.luminance_sh_lr(opt),
+        "val_hold": dataset.val_hold,
+        "seed": opt.seed,
+        "chroma_norm": dataset.chroma_norm,
         "training_memory_peak_mib": training_memory_peak_mib,
         "primitives": int(scene.gaussians.get_xyz.shape[0]),
     }
@@ -257,14 +275,13 @@ if __name__ == "__main__":
     raw_argv = sys.argv[1:]
     override_keys = cli_override_keys(raw_argv)
     args = parser.parse_args(raw_argv)
-    args.save_iterations.append(args.iterations)
     
     os.environ["CUDA_DEVICE_ORDER"] = 'PCI_BUS_ID'
 
     print("Optimizing scene " + args.config.split("/")[-1].split(".")[0])
 
     # Initialize system state (RNG)
-    safe_state(args.quiet)
+    safe_state(args.quiet, args.seed)
     torch.autograd.set_detect_anomaly(args.detect_anomaly)
 
     # load config file
@@ -273,6 +290,7 @@ if __name__ == "__main__":
 
     # override hyper-parameters while preserving explicit CLI overrides
     args = apply_config_overrides(args, config, override_keys)
+    args.save_iterations.append(args.iterations)
     args.representation = resolve_representation(args)
     args.activation = resolve_activation(args)
     print(f"Using representation={args.representation}, activation={args.activation}")

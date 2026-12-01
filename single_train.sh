@@ -4,9 +4,13 @@ set -euo pipefail
 # Train one or more HDR-3DGS scenes and print a comparable metric table.
 # Only the synthetic and real scenes defined under config/ are accepted.
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG_ROOT="config"
 MODEL_PATH=""
 MODEL_PATH_EXPLICIT=0
+DATA_ROOT="${DATA_ROOT:-}"
+SOURCE_PATH=""
+IMAGES="exr"
 SKIP_EXISTING=1
 PYTHON_BIN="${PYTHON:-python3}"
 FPS_WARMUP=2
@@ -15,6 +19,9 @@ FPS_VIEWS=8
 SKIP_RENDER_SAVE=0
 DEFAULT_REPRESENTATION="lcdgs"
 DEFAULT_ACTIVATION="exp"
+SH_DEGREE=3
+LUMINANCE_SH_DEGREE=0
+LUMINANCE_WARMUP_ITERS=0
 
 usage() {
     cat <<EOF
@@ -28,8 +35,15 @@ Examples:
   bash $0 real/desk 1 --model_path /data/experiments/hdr3dgs/desk
   bash $0 all 0 --test_iterations 30000
 
+  DATA_ROOT=/data/data_hdr bash $0 real/all 0
+  bash $0 real/myscene 0 --source_path /data/captures/myscene
+
 Options:
   --model_path PATH    Exact output directory for one scene; output root for */all (default: output/abl/<representation>-<activation>)
+  --data_root PATH     Directory containing synthetic/ and real/; scene data is read from
+                       PATH/<synthetic|real>/<scene> instead of the config's source_path
+                       (default: \$DATA_ROOT when set, otherwise the config's source_path)
+  --source_path PATH   Dataset directory for a single scene (overrides --data_root and the config)
   --retrain            Train even when metrics_summary.json already exists
   --python PATH        Python executable (default: python3 or \$PYTHON)
   --fps_warmup N       Warmup passes before FPS timing (default: 2)
@@ -40,10 +54,14 @@ Options:
                        Train loss in linear space instead of tonemapped space
   -h, --help           Show this help
 
-All remaining options are forwarded to train.py. For a single scene,
---model_path is passed to train.py unchanged. For */all, results are written to
-<model_path>/<synthetic|real>/<scene>/metrics_summary.json.
+All remaining options are forwarded to train.py (and to eval_fps.py, which ignores
+train.py-only ones). For a single scene, --model_path is used unchanged. For */all,
+results are written to <model_path>/<synthetic|real>/<scene>/metrics_summary.json.
 Completed scenes are skipped by default and still included in the summary.
+The script may be called from any directory; relative --model_path, --data_root and
+--source_path are resolved against the calling directory, and the config's
+source_path against the repository. A scene that fails is reported and the
+remaining scenes still run; the exit status is non-zero if any scene failed.
 EOF
 }
 
@@ -85,7 +103,7 @@ fi
 # Positional arguments precede options. The last one is the GPU identifier;
 # every preceding positional argument is a scene/target.
 POSITIONAL_ARGS=()
-while [[ $# -gt 0 && "$1" != --* && "$1" != -h ]]; do
+while [[ $# -gt 0 && "$1" != -* ]]; do
     POSITIONAL_ARGS+=("$1")
     shift
 done
@@ -96,11 +114,34 @@ TARGETS=("${POSITIONAL_ARGS[@]:0:${#POSITIONAL_ARGS[@]}-1}")
 TRAIN_ARGS=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --model_path)
+        --model_path|-m)
             [[ $# -ge 2 ]] || die "Missing value for $1"
             MODEL_PATH="$2"
             MODEL_PATH_EXPLICIT=1
             shift 2
+            ;;
+        --model_path=*)
+            MODEL_PATH="${1#*=}"
+            MODEL_PATH_EXPLICIT=1
+            shift
+            ;;
+        --data_root)
+            [[ $# -ge 2 ]] || die "Missing value for $1"
+            DATA_ROOT="$2"
+            shift 2
+            ;;
+        --data_root=*)
+            DATA_ROOT="${1#*=}"
+            shift
+            ;;
+        --source_path|-s)
+            [[ $# -ge 2 ]] || die "Missing value for $1"
+            SOURCE_PATH="$2"
+            shift 2
+            ;;
+        --source_path=*)
+            SOURCE_PATH="${1#*=}"
+            shift
             ;;
         --retrain)
             SKIP_EXISTING=0
@@ -147,27 +188,53 @@ done
 
 command -v "$PYTHON_BIN" >/dev/null 2>&1 || die "Python executable not found: $PYTHON_BIN"
 
+# Run from the repository so config/, train.py and the configs' relative source_path resolve,
+# but keep user-supplied relative paths relative to the directory the script was called from.
+absolute_path() {
+    if [[ "$1" == /* ]]; then printf '%s\n' "$1"; else printf '%s\n' "$PWD/$1"; fi
+}
+if [[ "$MODEL_PATH_EXPLICIT" -eq 1 ]]; then MODEL_PATH="$(absolute_path "$MODEL_PATH")"; fi
+if [[ -n "$SOURCE_PATH" ]]; then SOURCE_PATH="$(absolute_path "$SOURCE_PATH")"; fi
+if [[ -n "$DATA_ROOT" ]]; then
+    DATA_ROOT="$(absolute_path "$DATA_ROOT")"
+    [[ -d "$DATA_ROOT" ]] || die "Dataset root not found: $DATA_ROOT (expected synthetic/ and real/ inside)"
+fi
+cd "$SCRIPT_DIR"
+
 for ((i = 0; i < ${#TRAIN_ARGS[@]}; ++i)); do
-    case "${TRAIN_ARGS[$i]}" in
-        --representation)
-            (( i + 1 < ${#TRAIN_ARGS[@]} )) || die "Missing value for --representation"
-            DEFAULT_REPRESENTATION="$(normalize_representation "${TRAIN_ARGS[$((i + 1))]}")"
+    option="${TRAIN_ARGS[$i]}"
+    case "${option%%=*}" in
+        --images|-i)
+            if [[ "$option" == *=* ]]; then
+                IMAGES="${option#*=}"
+            else
+                (( i + 1 < ${#TRAIN_ARGS[@]} )) || die "Missing value for $option"
+                IMAGES="${TRAIN_ARGS[$((i + 1))]}"
+            fi
             ;;
-        --representation=*)
-            DEFAULT_REPRESENTATION="$(normalize_representation "${TRAIN_ARGS[$i]#*=}")"
-            ;;
-        --activation)
-            (( i + 1 < ${#TRAIN_ARGS[@]} )) || die "Missing value for --activation"
-            DEFAULT_ACTIVATION="$(normalize_activation "${TRAIN_ARGS[$((i + 1))]}")"
-            ;;
-        --activation=*)
-            DEFAULT_ACTIVATION="$(normalize_activation "${TRAIN_ARGS[$i]#*=}")"
+        --representation|--activation|--sh_degree|--luminance_sh_degree|--luminance_warmup_iters)
+            if [[ "$option" == *=* ]]; then
+                value="${option#*=}"
+            else
+                (( i + 1 < ${#TRAIN_ARGS[@]} )) || die "Missing value for $option"
+                value="${TRAIN_ARGS[$((i + 1))]}"
+            fi
+            case "${option%%=*}" in
+                --representation) DEFAULT_REPRESENTATION="$(normalize_representation "$value")" ;;
+                --activation) DEFAULT_ACTIVATION="$(normalize_activation "$value")" ;;
+                --sh_degree) SH_DEGREE="$value" ;;
+                --luminance_sh_degree) LUMINANCE_SH_DEGREE="$value" ;;
+                --luminance_warmup_iters) LUMINANCE_WARMUP_ITERS="$value" ;;
+            esac
             ;;
     esac
 done
 
 if [[ "$MODEL_PATH_EXPLICIT" -eq 0 ]]; then
     MODEL_PATH="output/abl/${DEFAULT_REPRESENTATION}-${DEFAULT_ACTIVATION}"
+    if [[ "$SH_DEGREE" != 3 || "$LUMINANCE_SH_DEGREE" != 0 || "$LUMINANCE_WARMUP_ITERS" != 0 ]]; then
+        MODEL_PATH+="-sh${SH_DEGREE}-lum${LUMINANCE_SH_DEGREE}-warmup${LUMINANCE_WARMUP_ITERS}"
+    fi
 fi
 
 SYNTHETIC_SCENES=()
@@ -219,6 +286,18 @@ for TARGET in "${TARGETS[@]}"; do
     esac
 done
 
+if [[ -n "$SOURCE_PATH" && "${#SCENES[@]}" -ne 1 ]]; then
+    die "--source_path selects the data of one scene; use --data_root (or DATA_ROOT) for several scenes"
+fi
+if [[ -n "$SOURCE_PATH" ]]; then
+    echo "Data: $SOURCE_PATH"
+elif [[ -n "$DATA_ROOT" ]]; then
+    echo "Data root: $DATA_ROOT"
+else
+    echo "Data: source_path of each config (relative to $SCRIPT_DIR)"
+fi
+
+FAILED=()
 SUMMARY_FILE="$(mktemp "${TMPDIR:-/tmp}/hdr3dgs_metrics.XXXXXX")"
 trap 'rm -f "$SUMMARY_FILE"' EXIT
 printf 'Dataset\tScene\tRepresentation\tActivation\tPSNR\tSSIM\tLPIPS\tFPS\tTraining Memory (MiB)\tTraining Time (s)\tPrimitives\tOutput\n' > "$SUMMARY_FILE"
@@ -277,10 +356,39 @@ PY
         need_eval=1
     fi
 
+    # Dataset of this scene: --source_path, then DATA_ROOT/<dataset>/<scene>, then the config.
+    SCENE_ARGS=()
+    if [[ -n "$SOURCE_PATH" ]]; then
+        source_path="$SOURCE_PATH"
+    elif [[ -n "$DATA_ROOT" ]]; then
+        source_path="$DATA_ROOT/$dataset/$scene"
+    else
+        source_path="$(sed -n -e 's/[[:space:]]*#.*$//' -e 's/^source_path:[[:space:]]*//p' "$config_file" | head -n 1)"
+        source_path="${source_path%"${source_path##*[![:space:]]}"}"
+        source_path="${source_path#[\"\']}"
+        source_path="${source_path%[\"\']}"
+    fi
+    if [[ -n "$SOURCE_PATH" || -n "$DATA_ROOT" ]]; then
+        SCENE_ARGS=(--source_path "$source_path")
+    fi
+
+    if [[ "$need_train" -eq 1 || "$need_eval" -eq 1 ]] \
+        && [[ ! -d "$source_path/sparse/0" || ! -d "$source_path/$IMAGES" ]]; then
+        echo "Error: $dataset/$scene needs sparse/0 and $IMAGES/ under '$source_path'" >&2
+        FAILED+=("$dataset/$scene")
+        need_train=0
+        need_eval=0
+    fi
+
     if [[ "$need_train" -eq 1 ]]; then
-        echo "==> Training $dataset/$scene"
-        CUDA_VISIBLE_DEVICES="$GPU" "$PYTHON_BIN" train.py --config "$config_file" --model_path "$model_path" --eval --test_iterations -1 --gpu_id "$GPU" "${TRAIN_ARGS[@]}"
-        need_eval=1
+        echo "==> Training $dataset/$scene ($source_path)"
+        if CUDA_VISIBLE_DEVICES="$GPU" "$PYTHON_BIN" train.py --config "$config_file" --model_path "$model_path" --eval --test_iterations -1 --gpu_id "$GPU" "${SCENE_ARGS[@]}" "${TRAIN_ARGS[@]}"; then
+            need_eval=1
+        else
+            echo "Error: training failed for $dataset/$scene" >&2
+            FAILED+=("$dataset/$scene")
+            need_eval=0
+        fi
     fi
 
     if [[ "$need_eval" -eq 1 ]]; then
@@ -296,10 +404,13 @@ PY
         if [[ "$SKIP_RENDER_SAVE" -eq 1 ]]; then
             EVAL_ARGS+=(--skip_render_save)
         fi
-        CUDA_VISIBLE_DEVICES="$GPU" "$PYTHON_BIN" eval_fps.py "${EVAL_ARGS[@]}" "${TRAIN_ARGS[@]}"
-
-        echo "==> Summarizing $dataset/$scene"
-        CUDA_VISIBLE_DEVICES="$GPU" "$PYTHON_BIN" metrics.py --model_paths "$model_path"
+        if CUDA_VISIBLE_DEVICES="$GPU" "$PYTHON_BIN" eval_fps.py "${EVAL_ARGS[@]}" "${SCENE_ARGS[@]}" "${TRAIN_ARGS[@]}"; then
+            echo "==> Summarizing $dataset/$scene"
+            CUDA_VISIBLE_DEVICES="$GPU" "$PYTHON_BIN" metrics.py --model_paths "$model_path"
+        else
+            echo "Error: evaluation failed for $dataset/$scene" >&2
+            FAILED+=("$dataset/$scene")
+        fi
     fi
 
     if [[ -f "$metrics_path" ]]; then
@@ -362,4 +473,9 @@ if command -v column >/dev/null 2>&1; then
     column -t -s $'\t' "$SUMMARY_FILE"
 else
     cat "$SUMMARY_FILE"
+fi
+
+if [[ ${#FAILED[@]} -gt 0 ]]; then
+    echo "Failed: ${FAILED[*]}" >&2
+    exit 1
 fi
